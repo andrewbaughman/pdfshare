@@ -1,0 +1,143 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "pdfshare",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-30",
+  "workers_dev": false,
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": true,
+    "html_handling": "none"
+  },
+  "limits": {
+    "cpu_ms": 1000
+  },
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 0.1,
+    "logs": {
+      "invocation_logs": false
+    }
+  },
+  "triggers": {
+    "crons": [
+      "0 * * * *"
+    ]
+  },
+  "env": {
+    "local": {
+      "vars": {
+        "APP_ORIGIN": "http://localhost:8787",
+        "PDF_ORIGIN": "http://localhost:8787",
+        "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
+        "ABUSE_EMAIL": "abuse@example.com",
+        "UPLOADS_ENABLED": "true",
+        "STORAGE_BUDGET_BYTES": "1073741824",
+        "LOCAL_DEV": "true"
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "pdfshare-local",
+          "database_id": "00000000-0000-0000-0000-000000000000",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "r2_buckets": [
+        {
+          "binding": "PDFS",
+          "bucket_name": "pdfshare-local"
+        }
+      ],
+      "ratelimits": [
+        {
+          "name": "UPLOAD_LIMITER",
+          "namespace_id": "1001",
+          "simple": {
+            "limit": 10,
+            "period": 60
+          }
+        }
+      ]
+    },
+    "staging": {
+      "name": "pdfshare-staging",
+      "routes": [],
+      "vars": {
+        "APP_ORIGIN": "https://pdfshare-staging.empty-mouse-f437.workers.dev",
+        "PDF_ORIGIN": "https://pdfshare-files-staging.empty-mouse-f437.workers.dev",
+        "TURNSTILE_SITE_KEY": "0x4AAAAAAFuq97X78kO78k8z",
+        "ABUSE_EMAIL": "",
+        "UPLOADS_ENABLED": "true",
+        "STORAGE_BUDGET_BYTES": "1073741824"
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "pdfshare-staging",
+          "database_id": "6d7da119-83f2-4b11-bb3b-49ff28e7cb48",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "r2_buckets": [
+        {
+          "binding": "PDFS",
+          "bucket_name": "pdfshare-staging"
+        }
+      ],
+      "ratelimits": [
+        {
+          "name": "UPLOAD_LIMITER",
+          "namespace_id": "1002",
+          "simple": {
+            "limit": 10,
+            "period": 60
+          }
+        }
+      ],
+      "workers_dev": true,
+      "preview_urls": false
+    },
+    "production": {
+      "routes": [],
+      "vars": {
+        "APP_ORIGIN": "https://pdfshare.empty-mouse-f437.workers.dev",
+        "PDF_ORIGIN": "https://pdfshare-files.empty-mouse-f437.workers.dev",
+        "TURNSTILE_SITE_KEY": "0x4AAAAAAFuq-MGtFZd_k2Yu",
+        "ABUSE_EMAIL": "",
+        "UPLOADS_ENABLED": "true",
+        "STORAGE_BUDGET_BYTES": "10737418240"
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "pdfshare-production",
+          "database_id": "5843812d-41ac-4644-bec1-0b1a4d2ea491",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "r2_buckets": [
+        {
+          "binding": "PDFS",
+          "bucket_name": "pdfshare-production"
+        }
+      ],
+      "ratelimits": [
+        {
+          "name": "UPLOAD_LIMITER",
+          "namespace_id": "1003",
+          "simple": {
+            "limit": 10,
+            "period": 60
+          }
+        }
+      ],
+      "name": "pdfshare",
+      "workers_dev": true,
+      "preview_urls": false
+    }
+  },
+  "account_id": "b941ccfe84afb3d8a2a5d6db4c657b36",
+  "preview_urls": false
+}

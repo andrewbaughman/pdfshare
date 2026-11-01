@@ -1,0 +1,38 @@
+{
+  "name": "pdfshare",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "npm run build && wrangler dev --env local --test-scheduled",
+    "typecheck": "tsc --noEmit && tsc -p web/tsconfig.json --noEmit",
+    "test": "npm run build && vitest run",
+    "test:browser": "npm run build && node scripts/browser-test.mjs",
+    "check": "npm run typecheck && npm test && npm run build",
+    "db:local": "wrangler d1 migrations apply DB --local --env local",
+    "db:staging": "wrangler d1 migrations apply DB --remote --env staging",
+    "db:production": "wrangler d1 migrations apply DB --remote --env production",
+    "deploy:staging": "npm run build && wrangler deploy --env staging && wrangler deploy --config wrangler.pdf.jsonc --env staging",
+    "deploy:production": "npm run build && wrangler deploy --env production && wrangler deploy --config wrangler.pdf.jsonc --env production",
+    "remove": "node scripts/remove.mjs"
+  },
+  "dependencies": {
+    "pdf-lib": "1.17.1",
+    "qrcode": "1.5.4"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.4.11",
+    "@cloudflare/workers-types": "5.20261101.1",
+    "@types/qrcode": "1.5.6",
+    "esbuild": "0.28.1",
+    "jsqr": "1.4.0",
+    "playwright-core": "1.64.1",
+    "typescript": "6.0.2",
+    "vitest": "5.0.5",
+    "wrangler": "4.156.0"
+  }
+}

@@ -1,0 +1,67 @@
+import { cleanup } from './cleanup';
+import { deleteFile } from './deletion';
+import { deliver } from './delivery';
+import { HttpError, json } from './http';
+import { ID_PATTERN, localMode, MAX_BYTES, type Env } from './types';
+import { upload } from './upload';
+
+function websiteHeaders(response: Response): Response {
+  const headers = new Headers(response.headers);
+  headers.set('Content-Security-Policy', "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com; img-src 'self' data: blob:; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+  headers.set('Referrer-Policy', 'no-referrer');
+  headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  return new Response(response.body, { status: response.status, headers });
+}
+
+async function route(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const appOrigin = new URL(env.APP_ORIGIN).origin;
+  const pdfOrigin = new URL(env.PDF_ORIGIN).origin;
+  if (!localMode(env) && (appOrigin === pdfOrigin || !appOrigin.startsWith('https:') || !pdfOrigin.startsWith('https:'))) {
+    throw new HttpError(503, 'The service is not configured.');
+  }
+  const pdfRoute = /^\/p\/([A-Za-z0-9_-]+)$/.exec(url.pathname);
+  if (url.origin === pdfOrigin && pdfRoute && ID_PATTERN.test(pdfRoute[1])) {
+    if (!['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD', 'Cache-Control': 'no-store' } });
+    return deliver(request, env, pdfRoute[1]);
+  }
+  // The PDF hostname has no website fallback, APIs, cookies, or CORS headers.
+  if (url.origin !== appOrigin || url.pathname.startsWith('/p/')) throw new HttpError(404, 'Not found.');
+  if (url.pathname.startsWith('/api/')) {
+    if (request.method === 'POST' && request.headers.get('Origin') !== appOrigin) {
+      throw new HttpError(403, 'Upload and deletion requests must come from this website.');
+    }
+    if (url.pathname === '/api/config' && request.method === 'GET') {
+      return json({ siteKey: env.TURNSTILE_SITE_KEY, local: localMode(env), maxBytes: MAX_BYTES,
+        uploadsEnabled: env.UPLOADS_ENABLED === 'true', abuseEmail: env.ABUSE_EMAIL });
+    }
+    if (url.pathname === '/api/uploads' && request.method === 'POST') return upload(request, env);
+    const deletion = /^\/api\/files\/([A-Za-z0-9_-]+)\/delete$/.exec(url.pathname);
+    if (deletion && ID_PATTERN.test(deletion[1]) && request.method === 'POST') return deleteFile(request, env, deletion[1]);
+    throw new HttpError(404, 'Not found.');
+  }
+  if (!['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
+  const path = url.pathname === '/' ? '/index.html' : url.pathname === '/delete' ? '/delete.html' : url.pathname;
+  const assets = new Set(['/index.html', '/delete.html', '/app.js', '/styles.css', '/favicon.svg']);
+  if (!assets.has(path)) throw new HttpError(404, 'Not found.');
+  const assetUrl = new URL(path, url);
+  return websiteHeaders(await env.ASSETS.fetch(new Request(assetUrl, request)));
+}
+
+export default {
+  async fetch(request, env): Promise<Response> {
+    let response: Response;
+    try { response = await route(request, env); }
+    catch (error) {
+      if (error instanceof HttpError) response = json({ error: error.message }, error.status);
+      else {
+        console.error('request_failed'); // Do not log URLs, tokens, filenames, or document contents.
+        response = json({ error: 'The service is temporarily unavailable. Please try again.' }, 503);
+      }
+    }
+    if (request.method === 'HEAD') return new Response(null, { status: response.status, headers: response.headers });
+    return response;
+  },
+  async scheduled(_controller, env): Promise<void> { await cleanup(env); },
+} satisfies ExportedHandler<Env>;

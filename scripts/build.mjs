@@ -1,0 +1,5 @@
+import { build } from 'esbuild';
+import { mkdir, copyFile } from 'node:fs/promises';
+await mkdir('dist', { recursive: true });
+await Promise.all(['index.html', 'delete.html', 'styles.css', 'favicon.svg'].map(name => copyFile(`web/${name}`, `dist/${name}`)));
+await build({ entryPoints: ['web/app.ts'], bundle: true, minify: true, outfile: 'dist/app.js', target: 'es2022', legalComments: 'none' });
