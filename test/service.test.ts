@@ -50,6 +50,14 @@ beforeEach(async () => {
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe('anonymous upload and direct delivery', () => {
+  it('redirects legacy website and deletion links to the new origin', async () => {
+    const settings = { APP_ORIGIN: 'https://filesharen.app', PDF_ORIGIN: 'https://files.example', LEGACY_APP_ORIGIN: 'https://old.example', LOCAL_DEV: 'false' };
+    for (const path of ['/', '/delete', '/delete.html']) {
+      const response = await call(`https://old.example${path}`, {}, settings);
+      expect(response.status).toBe(302);
+      expect(response.headers.get('Location')).toBe(`https://filesharen.app${path}`);
+    }
+  });
   it('returns random links, a hashed deletion token, and an expiry exactly seven days away', async () => {
     const result = await saved();
     expect(result.code).toMatch(/^[A-Z0-9]{5}$/);

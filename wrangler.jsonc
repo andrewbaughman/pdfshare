@@ -104,9 +104,10 @@
       "preview_urls": false
     },
     "production": {
-      "routes": [],
+      "routes": [{ "pattern": "filesharen.app", "custom_domain": true }],
       "vars": {
-        "APP_ORIGIN": "https://pdfshare.empty-mouse-f437.workers.dev",
+        "APP_ORIGIN": "https://filesharen.app",
+        "LEGACY_APP_ORIGIN": "https://pdfshare.empty-mouse-f437.workers.dev",
         "PDF_ORIGIN": "https://pdfshare-files.empty-mouse-f437.workers.dev",
         "TURNSTILE_SITE_KEY": "0x4AAAAAAFuq-MGtFZd_k2Yu",
         "ABUSE_EMAIL": "",

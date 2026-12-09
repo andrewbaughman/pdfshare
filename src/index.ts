@@ -18,6 +18,10 @@ async function route(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const appOrigin = new URL(env.APP_ORIGIN).origin;
   const fileOrigin = new URL(env.PDF_ORIGIN).origin;
+  if (env.LEGACY_APP_ORIGIN && url.origin === new URL(env.LEGACY_APP_ORIGIN).origin &&
+      ['GET', 'HEAD'].includes(request.method) && ['/', '/delete', '/delete.html'].includes(url.pathname)) {
+    return Response.redirect(new URL(url.pathname + url.search, appOrigin).href, 302);
+  }
   if (!localMode(env) && (appOrigin === fileOrigin || !appOrigin.startsWith('https:') || !fileOrigin.startsWith('https:'))) {
     throw new HttpError(503, 'The service is not configured.');
   }

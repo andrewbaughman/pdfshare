@@ -4,6 +4,7 @@ export interface Env {
   ASSETS: Fetcher;
   UPLOAD_LIMITER: RateLimit;
   APP_ORIGIN: string;
+  LEGACY_APP_ORIGIN?: string;
   PDF_ORIGIN: string;
   TURNSTILE_SITE_KEY: string;
   TURNSTILE_SECRET_KEY?: string;
