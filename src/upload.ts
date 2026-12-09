@@ -1,4 +1,4 @@
-import { PDFDocument } from 'pdf-lib';
+import { detectContentType } from './file-type';
 import { hashToken, HttpError, json, randomToken, readLimited, safeFilename } from './http';
 import { removeObject } from './cleanup';
 import { localMode, MAX_BYTES, WEEK, type Env } from './types';
@@ -25,28 +25,13 @@ async function verifyTurnstile(request: Request, env: Env): Promise<void> {
   }
 }
 
-export async function validatePdf(bytes: Uint8Array): Promise<void> {
-  if (new TextDecoder().decode(bytes.subarray(0, 5)) !== '%PDF-' ||
-      !new TextDecoder().decode(bytes.subarray(-1024)).includes('%%EOF')) {
-    throw new HttpError(400, 'Choose a valid PDF file.');
-  }
-  try {
-    const pdf = await PDFDocument.load(bytes, { updateMetadata: false, throwOnInvalidObject: true });
-    const pages = pdf.getPageCount();
-    if (pdf.isEncrypted || pages < 1 || pages > 2000) throw new Error('Unsupported PDF');
-  } catch { throw new HttpError(400, 'This PDF cannot be read. Use an unencrypted PDF with 1–2,000 pages.'); }
-}
-
 export async function upload(request: Request, env: Env): Promise<Response> {
   if (env.UPLOADS_ENABLED !== 'true') throw new HttpError(503, 'Uploads are temporarily paused.');
   const limited = await env.UPLOAD_LIMITER.limit({ key: request.headers.get('CF-Connecting-IP') || 'local' });
   if (!limited.success) return json({ error: 'Too many uploads. Try again in a minute.' }, 429);
-  if (request.headers.get('Content-Type')?.split(';')[0].trim() !== 'application/pdf') {
-    throw new HttpError(415, 'Upload a PDF file.');
-  }
   await verifyTurnstile(request, env);
   const bytes = await readLimited(request, MAX_BYTES);
-  await validatePdf(bytes);
+  if (bytes.length === 0) throw new HttpError(400, 'Choose a non-empty file.');
   const budget = Number(env.STORAGE_BUDGET_BYTES);
   if (!Number.isSafeInteger(budget) || budget < 1) throw new HttpError(503, 'Uploads are not configured.');
   const id = randomToken(16);
@@ -54,17 +39,18 @@ export async function upload(request: Request, env: Env): Promise<Response> {
   const key = `pdf/${id}`;
   const now = Date.now();
   const filename = safeFilename(request.headers.get('X-File-Name'));
+  const contentType = detectContentType(bytes, filename);
   // D1 serializes this single statement: concurrent uploads cannot oversubscribe
   // the budget. Pending uploads reserve capacity before an R2 write starts.
   const reserved = await env.DB.prepare(`
-    INSERT INTO files (id, object_key, filename, size, delete_hash, status, created_at, expires_at)
-    SELECT ?, ?, ?, ?, ?, 'pending', ?, ?
+    INSERT INTO files (id, object_key, filename, content_type, size, delete_hash, status, created_at, expires_at)
+    SELECT ?, ?, ?, ?, ?, ?, 'pending', ?, ?
     WHERE (SELECT COALESCE(SUM(size), 0) FROM files WHERE object_deleted_at IS NULL) + ? <= ?
-  `).bind(id, key, filename, bytes.length, await hashToken(token), now, now + WEEK, bytes.length, budget).run();
+  `).bind(id, key, filename, contentType, bytes.length, await hashToken(token), now, now + WEEK, bytes.length, budget).run();
   if (!reserved.meta.changes) throw new HttpError(503, 'Storage is currently full. Please try again later.');
   let created: number;
   try {
-    await env.PDFS.put(key, bytes, { httpMetadata: { contentType: 'application/pdf' } });
+    await env.PDFS.put(key, bytes, { httpMetadata: { contentType } });
     created = Date.now();
     const ready = await env.DB.prepare(`UPDATE files SET status = 'ready', created_at = ?, expires_at = ?
       WHERE id = ? AND status = 'pending'`).bind(created, created + WEEK, id).run();

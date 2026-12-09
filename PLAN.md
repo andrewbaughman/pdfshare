@@ -1,5 +1,8 @@
 # PDF sharing service: Cloudflare implementation plan
 
+This records the original PDF-only launch plan. See the [README](README.md) for
+current file sharing behavior and deployment steps.
+
 ## Product requirements
 
 - Anyone can upload a PDF without an account.

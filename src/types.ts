@@ -17,6 +17,7 @@ export interface FileRow {
   id: string;
   object_key: string | null;
   filename: string | null;
+  content_type: string | null;
   size: number;
   delete_hash: string | null;
   status: 'pending' | 'ready' | 'deleted';

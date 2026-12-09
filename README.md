@@ -1,11 +1,11 @@
 # PDFshare
 
-Anonymous PDF sharing on Cloudflare. Upload a PDF, copy its random public link,
-then download a QR code. The link returns the PDF directly to the browser's own
-viewer. PDFs stop being accessible **seven days after upload**.
+Anonymous file sharing on Cloudflare. Upload a file, copy its random public link,
+then download a QR code. The link opens supported formats in the browser's own
+viewer and downloads other formats. Links expire **seven days after upload**.
 
-One TypeScript Worker serves the website, APIs, PDFs, and hourly cleanup. A tiny
-forwarding Worker gives PDFs a separate workers.dev hostname, without needing a
+One TypeScript Worker serves the website, APIs, files, and hourly cleanup. A tiny
+forwarding Worker gives files a separate workers.dev hostname, without needing a
 custom domain. R2 holds private files; D1 holds metadata. There is no server to
 maintain, account system, frontend framework, ORM, or queue.
 
@@ -19,19 +19,19 @@ npm run db:local
 npm run dev
 ```
 
-Open the local address printed by Wrangler. Local development uses isolated local
-D1/R2 storage, accepts the same origin for website and PDFs, and bypasses Turnstile
-**only** when `LOCAL_DEV=true` and APP_ORIGIN is an HTTP loopback address. This flag
-must never be enabled in deployed environments. No account or secrets are needed
-for local development. Restart `npm run dev` after editing frontend files; the
-frontend is bundled before startup. Worker changes reload automatically.
+Open the local address printed by Wrangler. Local development uses isolated
+D1/R2 storage and accepts the same origin for the website and files. It bypasses
+Turnstile **only** when `LOCAL_DEV=true` and APP_ORIGIN is an HTTP loopback
+address. This flag must never be enabled in deployed environments. No account
+or secrets are needed for local development. Restart `npm run dev` after editing
+frontend files to bundle the frontend again. Worker changes reload automatically.
 
 ```sh
 npm run typecheck       # Check Worker and browser TypeScript separately
 npm test                # Worker integration tests against local D1 and R2
 npm run build           # Bundle frontend assets into dist/
 npm run check           # All of the above
-npm run test:browser     # Real Chromium upload, QR decode, viewing, and deletion
+npm run test:browser     # Real Chromium upload, QR decode, viewing, download, and deletion
 ```
 
 The browser smoke test starts its own local Wrangler instance on port 8791,
@@ -53,17 +53,16 @@ write its default config directory, set `XDG_CONFIG_HOME` to a writable director
 
 Staging and production infrastructure are provisioned in Cloudflare:
 
-| Environment | Website | PDF hostname |
+| Environment | Website | File hostname |
 | --- | --- | --- |
 | Production | https://pdfshare.empty-mouse-f437.workers.dev | https://pdfshare-files.empty-mouse-f437.workers.dev |
 | Staging | https://pdfshare-staging.empty-mouse-f437.workers.dev | https://pdfshare-files-staging.empty-mouse-f437.workers.dev |
 
 **Current activation state: Workers Paid activated; uploads enabled.** The account
 has the $5/month Workers Paid subscription, plus any usage over its allowances.
-Both environments use the configured 1,000 ms CPU limit for PDF validation and
+Both environments use the configured 1,000 ms CPU limit and
 `UPLOADS_ENABLED=true`. Turnstile remains required outside local development.
-Choose a PDF and complete the verification before the sharing button becomes
-available; the page displays a status hint explaining either prerequisite.
+Choose a file and complete verification to enable the sharing button.
 
 Each environment has a separate private R2 bucket, migrated D1 database, Turnstile
 widget and Worker secret, and hourly cleanup schedule. Resource IDs and public
@@ -87,9 +86,10 @@ To validate and update a deployment:
    npm run deploy:staging
    ```
 
-3. Verify a real anonymous upload with Turnstile, scan the QR code, check browser
-   viewing, and use the private deletion link. Confirm actual Cron executions in
-   Cloudflare. Local tests do not substitute for remote upload verification.
+3. Verify real anonymous uploads with Turnstile. Open a PDF and a ZIP from their
+   public links or QR codes to check inline viewing and downloading, then remove
+   the samples via their private links. Confirm actual Cron executions in
+   Cloudflare.
 4. Keep `UPLOADS_ENABLED=true` in production for normal operation, then run:
 
    ```sh
@@ -97,16 +97,22 @@ To validate and update a deployment:
    npm run deploy:production
    ```
 
-5. Repeat a small production smoke test and remove its document. Set
+5. Repeat a small production smoke test and remove its file. Set
    `UPLOADS_ENABLED=false` and redeploy to pause uploads again if needed.
 
-Deploy commands update the main Worker first, then the PDF-host forwarding Worker
+Apply migrations before deploying the new application code. Migration
+`0002_file_content_type.sql` adds a nullable column. Existing PDFs keep their
+links and the Worker treats their missing content type as `application/pdf`.
+Once other formats have been uploaded, a rollback must keep the MIME-aware file
+handler so those links continue to work.
+
+Deploy commands update the main Worker first, then the file-host forwarding Worker
 from `wrangler.pdf.jsonc`. The forwarder has only a service binding to the main
 application; it owns no storage, secrets, or business logic. Both deployments share
 the account's Workers plan. The current account has no visible DNS zones, so the
 service uses Cloudflare-provided HTTPS hostnames and requires no purchased domain.
 
-To move to a custom domain later, configure website and PDF custom-domain routes
+To move to a custom domain later, configure website and file custom-domain routes
 on the main Worker, update APP_ORIGIN/PDF_ORIGIN, and update Turnstile's allowed
 hostname. One Worker can then serve both origins directly; the forwarding Workers
 can be retired. Keep R2 private and preserve existing resources and expiration
@@ -114,7 +120,7 @@ metadata. Existing shared URLs need their original hostname maintained until all
 files issued there have expired.
 
 Do not configure Cache Everything, Cache API entries, Workers caching, HTML bot
-challenges, or Access login pages on the PDF origin. PDF delivery must invoke the
+challenges, or Access login pages on the file origin. File delivery must invoke the
 Worker and check D1 every time. Upload-only WAF rules are optional; application
 rate limiting and Turnstile are already included. Workers assets run through the
 Worker to enforce hostname isolation and security headers, so website asset
@@ -122,20 +128,20 @@ requests also count as Worker invocations in this configuration.
 
 ## Behavior and limits
 
-- Maximum file size is 25 MiB, enforced while reading the body even without a
-  trustworthy Content-Length. Requests send raw PDF bytes, not multipart data.
-- PDF validation uses pdf-lib to parse unencrypted documents with 1–2,000 pages,
-  plus PDF header/EOF checks. It does not sanitize documents or scan malware.
-  Some unusual PDFs may be rejected. The Worker CPU ceiling is 1,000 ms; a
-  pathological input can exceed CPU or memory limits and be terminated by the
-  platform. Normal maximum-size PDFs should be verified in staging before launch.
-- IDs have 128 random bits; private deletion tokens have 256. Only token hashes
-  are stored. Anyone with a public link can view its file; this is not confidential
-  storage. Share links are marked noindex, but cannot be kept private once shared.
-- The PDF hostname serves only PDF paths. Responses stream R2 bytes with inline
-  disposition, no-store, nosniff, HEAD, and single byte-range support. Multiple
-  ranges receive 416; If-Range falls back to the full file. Browser settings and
-  device support decide whether to display or download a PDF.
+- Uploads can contain any non-empty file up to 25 MiB. The Worker enforces the
+  limit while reading the body even without a trustworthy Content-Length.
+  Requests send raw file bytes with an optional URL-encoded `X-File-Name` header.
+- The Worker can serve PDF, PNG, JPEG, GIF, WebP, AVIF, BMP, ICO, WAV, FLAC, MP3,
+  MP4, Ogg, WebM, and UTF-8 plain text inline. The browser's settings and codec
+  support determine playback or display. Other files, including ZIP, HTML, and
+  SVG, download as attachments. Detection checks signatures and text encoding
+  and leaves file parsing to the browser. The app does not scan for malware.
+- IDs have 128 random bits and private deletion tokens have 256. The Worker
+  stores only token hashes. Anyone with a public link can open or download its
+  file. Share links are marked noindex.
+- The file hostname serves `/p/<id>` links. Responses stream R2 bytes with
+  no-store, nosniff, HEAD, and single byte-range support. Multiple ranges receive
+  416. If-Range falls back to the full file.
 - At expiry, GET/HEAD/range requests return 410 even before cleanup. A previously
   downloaded copy or already-open viewer cannot be revoked.
 - Private delete links keep the token in the URL fragment, not query strings.
@@ -155,13 +161,14 @@ requests also count as Worker invocations in this configuration.
 
 ## Validation status
 
-- 18 Worker integration tests, type checks, the frontend build, and the full local
-  Chromium upload/QR/view/delete smoke test pass.
-- Disposable staging data verified real Cloudflare R2/D1 delivery, byte ranges,
-  HEAD, expiration, physical deletion, and PDF-origin isolation. The fixture was
-  removed afterwards.
-- Production was checked in Chromium: uploads are enabled, local mode is off,
-  button guidance appears, and uploads without verification return 400.
+- Local checks cover Worker integration tests, type checks, the frontend build,
+  and Chromium upload, QR, inline viewing, downloads, and deletion.
+- The original PDF-only deployment used disposable staging data to verify
+  Cloudflare R2/D1 delivery, byte ranges, HEAD, expiration, physical deletion,
+  and file-origin isolation. The fixture was removed afterwards.
+- During that rollout, Chromium confirmed that production had uploads enabled,
+  local mode disabled, and button guidance visible. Uploads without verification
+  returned 400.
 - Live automated upload testing could not complete Turnstile verification: the
   test browser received challenge error 600010. A successful anonymous upload
   through real Turnstile has not been confirmed by automation. Complete the
@@ -172,7 +179,7 @@ requests also count as Worker invocations in this configuration.
 
 **Abuse:** The footer links to the configured abuse email. Use an existing mailbox;
 Cloudflare Email Routing can forward that address without hosting another service.
-Do not forward document contents into logs. Get the public ID from `/p/<id>` and
+Do not forward file contents into logs. Get the public ID from `/p/<id>` and
 run this credentialed operator command:
 
 ```sh
@@ -206,7 +213,7 @@ Set available billing notifications, review usage, and use the upload-disable
 switch during abuse. Notifications are not a spending cap.
 
 **Logs and privacy:** Application logs contain event codes, byte counts, and
-cleanup counts, not filenames, IDs, URLs, tokens, or PDF bytes. Automatic invocation
+cleanup counts, not filenames, IDs, URLs, tokens, or file bytes. Automatic invocation
 logs are disabled and logs are sampled at 10%. Cloudflare's own infrastructure
 analytics may still include request URLs. Use short log retention (at most seven
 days where configurable); avoid external log drains unless needed. Use Workers

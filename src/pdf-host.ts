@@ -1,5 +1,5 @@
 // workers.dev assigns one hostname per Worker. This small forwarding Worker
-// provides a separate PDF origin without requiring a purchased custom domain.
+// provides a separate file origin without requiring a purchased custom domain.
 // All storage, expiry checks, and range handling remain in the application.
 export default {
   async fetch(request, env): Promise<Response> {

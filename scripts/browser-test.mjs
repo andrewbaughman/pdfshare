@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +14,46 @@ const cli = fileURLToPath(new URL('../node_modules/wrangler/bin/wrangler.js', im
 let server;
 let browser;
 let logs = '';
+
+async function openUploadPage(page) {
+  await page.goto(origin);
+  await page.waitForFunction(() => document.getElementById('abuse-link').hasAttribute('href'));
+}
+
+async function shareSelectedFile(page) {
+  await page.locator('#upload-button').click();
+  await page.waitForSelector('#result-panel:not([hidden])');
+  const url = await page.locator('#share-url').inputValue();
+  assert.match(url, /\/p\/[A-Za-z0-9_-]{22}$/);
+  return url;
+}
+
+async function shareFile(page, name, mimeType, buffer) {
+  await openUploadPage(page);
+  await page.locator('#file').setInputFiles({ name, mimeType, buffer });
+  return shareSelectedFile(page);
+}
+
+function createWav() {
+  const sampleRate = 8000;
+  const sampleBytes = 2;
+  const dataLength = 2 * sampleRate * sampleBytes;
+  const wav = Buffer.alloc(44 + dataLength);
+  wav.write('RIFF', 0);
+  wav.writeUInt32LE(wav.length - 8, 4);
+  wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20); // PCM
+  wav.writeUInt16LE(1, 22); // One channel
+  wav.writeUInt32LE(sampleRate, 24);
+  wav.writeUInt32LE(sampleRate * sampleBytes, 28);
+  wav.writeUInt16LE(sampleBytes, 32);
+  wav.writeUInt16LE(8 * sampleBytes, 34);
+  wav.write('data', 36);
+  wav.writeUInt32LE(dataLength, 40);
+  return wav;
+}
+
 try {
   const migration = spawnSync(process.execPath, [cli, 'd1', 'migrations', 'apply', 'DB', '--env', 'local', '--local', '--persist-to', persist], { stdio: 'pipe', encoding: 'utf8' });
   assert.equal(migration.status, 0, migration.stderr || migration.stdout);
@@ -35,15 +75,8 @@ try {
   const pdf = await PDFDocument.create();
   pdf.addPage([400, 400]).drawText('PDFshare browser smoke test');
   const bytes = Buffer.from(await pdf.save());
-  await page.goto(origin);
-  await page.waitForSelector('#file');
-  await page.locator('#file').setInputFiles({ name: 'browser-test.pdf', mimeType: 'application/pdf', buffer: bytes });
-  await page.waitForFunction(() => !document.getElementById('upload-button').disabled);
-  await page.locator('#upload-button').click();
-  await page.waitForSelector('#result-panel:not([hidden])');
-  const url = await page.locator('#share-url').inputValue();
+  const url = await shareFile(page, 'browser-test.pdf', 'application/pdf', bytes);
   const deleteUrl = await page.locator('#delete-url').inputValue();
-  assert.match(url, /\/p\/[A-Za-z0-9_-]{22}$/);
   await page.waitForFunction(() => document.getElementById('download-qr').hasAttribute('href'));
   const image = await page.locator('#qr').evaluate(canvas => {
     const ctx = canvas.getContext('2d');
@@ -67,31 +100,61 @@ try {
   const opened = await viewer.goto(url);
   assert.equal(opened.status(), 200);
   assert.equal(opened.headers()['content-type'], 'application/pdf');
-  await viewer.close();
   await page.goto(deleteUrl);
   await page.waitForFunction(() => !location.hash);
   assert.equal((await fetch(url, { method: 'HEAD' })).status, 200, 'Opening delete page must not delete');
   await page.locator('#delete-button').click();
-  await page.waitForFunction(() => document.getElementById('delete-button').textContent === 'PDF deleted');
+  await page.waitForFunction(() => document.getElementById('delete-button').textContent === 'File deleted');
   assert.equal((await fetch(url)).status, 410);
   const cron = await fetch(`${origin}/__scheduled?cron=0+*+*+*+*`);
   assert.equal(cron.status, 200);
-  // Exercise a dropped file too: a drag/drop selection must not be blocked by
-  // native file-input validation when its FileList is empty.
-  await page.goto(origin);
-  await page.waitForFunction(() => document.getElementById('abuse-link').getAttribute('href'));
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7v8AAAAASUVORK5CYII=', 'base64');
+  const imageUrl = await shareFile(page, 'pixel.png', 'image/png', png);
+  assert.equal((await viewer.goto(imageUrl)).headers()['content-type'], 'image/png');
+  await viewer.waitForFunction(() => document.querySelector('img')?.naturalWidth === 1);
+
+  const text = 'Résumé · こんにちは';
+  const textUrl = await shareFile(page, 'notes.txt', 'text/plain', Buffer.from(text));
+  assert.equal((await viewer.goto(textUrl)).headers()['content-type'], 'text/plain; charset=utf-8');
+  assert.ok((await viewer.locator('body').textContent()).includes(text));
+
+  const wav = createWav();
+  const audioUrl = await shareFile(page, 'audio.wav', 'audio/wav', wav);
+  assert.equal((await viewer.goto(audioUrl)).headers()['content-type'], 'audio/wav');
+  await viewer.waitForFunction(() => document.querySelector('audio, video')?.readyState >= 1);
+  await viewer.locator('audio, video').evaluate(media => { media.pause(); media.currentTime = 1.5; });
+  await viewer.waitForFunction(() => {
+    const media = document.querySelector('audio, video');
+    return !media.seeking && Math.abs(media.currentTime - 1.5) < 0.1;
+  });
+  const audioRange = await fetch(audioUrl, { headers: { Range: 'bytes=44-99' } });
+  assert.equal(audioRange.status, 206);
+  assert.equal(audioRange.headers.get('Content-Range'), `bytes 44-99/${wav.length}`);
+  assert.deepEqual(Buffer.from(await audioRange.arrayBuffer()), wav.subarray(44, 100));
+
+  // Drop an empty ZIP archive. This exercises file selection without a FileList
+  // and a real browser download with a UTF-8 filename.
+  const zip = Buffer.from(`504b0506${'00'.repeat(18)}`, 'hex');
+  const zipName = 'café.zip';
+  await openUploadPage(page);
   await page.locator('#dropzone').evaluate((zone, data) => {
     const transfer = new DataTransfer();
-    transfer.items.add(new File([new Uint8Array(data)], 'dropped.pdf', { type: 'application/pdf' }));
+    transfer.items.add(new File([new Uint8Array(data.bytes)], data.name, { type: 'application/zip' }));
     zone.dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: transfer }));
-  }, [...bytes]);
-  await page.locator('#upload-button').click();
-  await page.waitForSelector('#result-panel:not([hidden])');
-  assert.match(await page.locator('#share-url').inputValue(), /\/p\/[A-Za-z0-9_-]{22}$/);
+  }, { bytes: [...zip], name: zipName });
+  const zipUrl = await shareSelectedFile(page);
+  await viewer.goto('about:blank');
+  const zippedFile = viewer.waitForEvent('download');
+  await viewer.evaluate(url => { location.href = url; }, zipUrl);
+  const zipDownload = await zippedFile;
+  assert.equal(zipDownload.suggestedFilename(), zipName);
+  assert.deepEqual(await readFile(await zipDownload.path()), zip);
+  await viewer.close();
+
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Mobile layout must not overflow horizontally');
   assert.deepEqual(errors, [], 'Browser should have no uncaught errors');
-  console.log('PASS: browser upload, QR decoding/download, PDF viewer, HEAD/ranges, explicit deletion, Cron, drag/drop, and mobile layout.');
+  console.log('PASS: file picker and drag/drop, QR, inline PDF/image/text/audio, media seeking, ZIP download, HEAD/ranges, deletion, Cron, and mobile layout.');
 } finally {
   await browser?.close();
   if (server && server.exitCode === null) {
