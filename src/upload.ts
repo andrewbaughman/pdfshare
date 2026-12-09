@@ -1,5 +1,5 @@
 import { detectContentType } from './file-type';
-import { hashToken, HttpError, json, randomToken, readLimited, safeFilename } from './http';
+import { hashToken, HttpError, json, randomShareCode, randomToken, readLimited, safeFilename } from './http';
 import { removeObject } from './cleanup';
 import { localMode, MAX_BYTES, WEEK, type Env } from './types';
 
@@ -42,11 +42,23 @@ export async function upload(request: Request, env: Env): Promise<Response> {
   const contentType = detectContentType(bytes, filename);
   // D1 serializes this single statement: concurrent uploads cannot oversubscribe
   // the budget. Pending uploads reserve capacity before an R2 write starts.
-  const reserved = await env.DB.prepare(`
-    INSERT INTO files (id, object_key, filename, content_type, size, delete_hash, status, created_at, expires_at)
-    SELECT ?, ?, ?, ?, ?, ?, 'pending', ?, ?
-    WHERE (SELECT COALESCE(SUM(size), 0) FROM files WHERE object_deleted_at IS NULL) + ? <= ?
-  `).bind(id, key, filename, contentType, bytes.length, await hashToken(token), now, now + WEEK, bytes.length, budget).run();
+  const deleteHash = await hashToken(token);
+  let publicCode = '';
+  let reserved: D1Result<unknown> | undefined;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    publicCode = randomShareCode();
+    try {
+      reserved = await env.DB.prepare(`
+        INSERT INTO files (id, public_code, object_key, filename, content_type, size, delete_hash, status, created_at, expires_at)
+        SELECT ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?
+        WHERE (SELECT COALESCE(SUM(size), 0) FROM files WHERE object_deleted_at IS NULL) + ? <= ?
+      `).bind(id, publicCode, key, filename, contentType, bytes.length, deleteHash, now, now + WEEK, bytes.length, budget).run();
+      break;
+    } catch (error) {
+      if (!(error instanceof Error) || !error.message.includes('files.public_code')) throw error;
+    }
+  }
+  if (!reserved) throw new HttpError(503, 'Could not create a sharing link. Please try again.');
   if (!reserved.meta.changes) throw new HttpError(503, 'Storage is currently full. Please try again later.');
   let created: number;
   try {
@@ -66,7 +78,7 @@ export async function upload(request: Request, env: Env): Promise<Response> {
   }
   console.log(JSON.stringify({ event: 'upload_saved', bytes: bytes.length }));
   return json({
-    url: `${env.PDF_ORIGIN}/p/${id}`,
+    url: `${env.PDF_ORIGIN}/${publicCode}`,
     deleteUrl: `${env.APP_ORIGIN}/delete#${id}.${token}`,
     expiresAt: new Date(created + WEEK).toISOString(),
   }, 201);

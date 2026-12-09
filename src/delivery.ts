@@ -17,8 +17,9 @@ export function parseRange(header: string, size: number): { offset: number; leng
   return { offset: start, length: Math.min(end, size - 1) - start + 1 };
 }
 
-export async function deliver(request: Request, env: Env, id: string): Promise<Response> {
-  const row = await env.DB.prepare('SELECT * FROM files WHERE id = ?').bind(id).first<FileRow>();
+export async function deliver(request: Request, env: Env, id: string, publicCode = false): Promise<Response> {
+  const query = publicCode ? 'SELECT * FROM files WHERE public_code = ?' : 'SELECT * FROM files WHERE id = ?';
+  const row = await env.DB.prepare(query).bind(id).first<FileRow>();
   if (!row || row.status === 'pending') throw new HttpError(404, 'File not found.');
   if (row.status === 'deleted' || Date.now() >= row.expires_at) throw new HttpError(410, 'This file has expired or been deleted.');
   const contentType = deliveryContentType(row.content_type);
