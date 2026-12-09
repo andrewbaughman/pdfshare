@@ -78,7 +78,7 @@ export async function upload(request: Request, env: Env): Promise<Response> {
   }
   console.log(JSON.stringify({ event: 'upload_saved', bytes: bytes.length }));
   return json({
-    url: `${env.PDF_ORIGIN}/${publicCode}`,
+    url: `${env.APP_ORIGIN}/${publicCode}`,
     deleteUrl: `${env.APP_ORIGIN}/delete#${id}.${token}`,
     expiresAt: new Date(created + WEEK).toISOString(),
   }, 201);

@@ -19,6 +19,13 @@ async function call(path: string, init: RequestInit = {}, overrides: Partial<Env
   if (init.method === 'POST' && !headers.has('Origin')) headers.set('Origin', app);
   return worker.fetch(new Request(new URL(path, app), { ...init, headers }), settings(overrides), createExecutionContext());
 }
+async function followShortLink(url: string, init: RequestInit = {}, overrides: Partial<Env> = {}) {
+  const response = await call(url, init, overrides);
+  if (response.status !== 302) return response;
+  const location = response.headers.get('Location');
+  if (!location) throw new Error('Short-link redirect had no location.');
+  return call(location, init, overrides);
+}
 async function upload(overrides: Partial<Env> = {}, body: BodyInit = pdf, headerOverrides: Record<string, string> = {}) {
   const response = await call('/api/uploads', { method: 'POST', body, headers: {
     'Content-Type': 'application/pdf', 'X-File-Name': encodeURIComponent('hello "world".pdf'), 'CF-Connecting-IP': `192.0.2.${++ip}`, ...headerOverrides,
@@ -32,7 +39,7 @@ async function saved(body: BodyInit = pdf, headers: Record<string, string> = {})
   const code = new URL(data.url).pathname.slice(1);
   const id = (await env.DB.prepare('SELECT id FROM files WHERE public_code = ?').bind(code).first<{id: string}>())!.id;
   const token = new URL(data.deleteUrl).hash.split('.')[1];
-  return { ...data, id, token, code };
+  return { ...data, id, token };
 }
 async function row(id: string) { return env.DB.prepare('SELECT * FROM files WHERE id = ?').bind(id).first<FileRow>(); }
 
@@ -58,9 +65,9 @@ describe('anonymous upload and direct delivery', () => {
       expect(response.headers.get('Location')).toBe(`https://filesharen.app${path}`);
     }
   });
-  it('returns random links, a hashed deletion token, and an expiry exactly seven days away', async () => {
+  it('returns five-character app links, a hashed deletion token, and an expiry exactly seven days away', async () => {
     const result = await saved();
-    expect(result.code).toMatch(/^[A-Z0-9]{5}$/);
+    expect(result.url).toMatch(/^http:\/\/localhost:8787\/[A-Z0-9]{5}$/);
     expect(result.id).toMatch(/^[A-Za-z0-9_-]{22}$/);
     expect(result.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
     const stored = (await row(result.id))!;
@@ -70,7 +77,7 @@ describe('anonymous upload and direct delivery', () => {
     expect(stored.expires_at - stored.created_at).toBe(WEEK);
     expect(new Date(result.expiresAt).getTime()).toBe(stored.expires_at);
     expect((await saved()).id).not.toBe(result.id);
-    const response = await call(result.url);
+    const response = await followShortLink(result.url);
     expect(response.status).toBe(200);
     expect(response.headers.get('Content-Type')).toBe('application/pdf');
     expect(response.headers.get('Content-Disposition')).toMatch(/^inline; filename=/);
@@ -78,6 +85,25 @@ describe('anonymous upload and direct delivery', () => {
     expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff');
     expect(response.headers.has('Set-Cookie')).toBe(false);
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(pdf);
+  });
+
+  it('redirects only well-formed app short links without caching them', async () => {
+    const { id, url } = await saved();
+    for (const method of ['GET', 'HEAD']) {
+      const response = await call(url, { method });
+      expect(response.status).toBe(302);
+      expect(response.headers.get('Location')).toBe(`${app}/p/${id}`);
+      expect(response.headers.get('Cache-Control')).toBe('no-store');
+      expect(await response.text()).toBe('');
+    }
+    const unsupported = await call(url, { method: 'POST' });
+    expect(unsupported.status).toBe(405);
+    expect(unsupported.headers.get('Allow')).toBe('GET, HEAD');
+    expect(unsupported.headers.get('Cache-Control')).toBe('no-store');
+    expect((await call('/not-a-valid-upload-id')).status).toBe(404);
+    expect((await call(`/${id}?ignored`)).status).toBe(404);
+    expect((await call('/ZZZZZ')).status).toBe(404);
+    expect((await call(`/${id}`)).headers.get('Location')).toBe(`${app}/p/${id}`);
   });
 
   it('serves a legacy PDF row created without a content type', async () => {
@@ -94,10 +120,12 @@ describe('anonymous upload and direct delivery', () => {
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(pdf);
   });
 
-  it('continues to serve previously issued ten-character links', async () => {
+  it('continues to serve previously issued workers.dev compact links', async () => {
     const result = await saved();
     await env.DB.prepare('UPDATE files SET public_code = ? WHERE id = ?').bind('abcdefghij', result.id).run();
-    expect((await call('/abcdefghij')).status).toBe(200);
+    const settings = { APP_ORIGIN: 'https://share.test', PDF_ORIGIN: 'https://files.test', LEGACY_PDF_ORIGIN: 'https://legacy-files.test', LOCAL_DEV: 'false' };
+    expect((await call('https://legacy-files.test/abcdefghij', {}, settings)).status).toBe(200);
+    expect((await call('https://files.test/abcdefghij', {}, settings)).status).toBe(404);
   });
 
   it('selects an inline type from the bytes even when the browser declares another type', async () => {
@@ -110,7 +138,7 @@ describe('anonymous upload and direct delivery', () => {
     ] as const) {
       const { id, url } = await saved(body, { 'X-File-Name': encodeURIComponent(filename), 'Content-Type': 'application/octet-stream' });
       expect((await row(id))!.content_type).toBe(type);
-      const response = await call(url);
+      const response = await followShortLink(url);
       expect(response.status).toBe(200);
       expect(response.headers.get('Content-Type')).toBe(type);
       expect(response.headers.get('Content-Disposition')).toMatch(/^inline;/);
@@ -132,7 +160,7 @@ describe('anonymous upload and direct delivery', () => {
       ['data.unknown', 'data.unknown', 'text/plain', text.encode('Example data')],
     ] as const) {
       const { url, id, token } = await saved(body, { 'X-File-Name': encodeURIComponent(name), 'Content-Type': declaredType });
-      const response = await call(url);
+      const response = await followShortLink(url);
       expect(response.status).toBe(200);
       expect(response.headers.get('Content-Type')).toBe('application/octet-stream');
       const disposition = response.headers.get('Content-Disposition');
@@ -140,8 +168,8 @@ describe('anonymous upload and direct delivery', () => {
       expect(disposition).toContain(`filename*=UTF-8''${encodeURIComponent(filename)}`);
       expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff');
       expect(new Uint8Array(await response.arrayBuffer())).toEqual(body);
-      const head = await call(url, { method: 'HEAD' });
-      const partial = await call(url, { headers: { Range: 'bytes=0-0' } });
+      const head = await followShortLink(url, { method: 'HEAD' });
+      const partial = await followShortLink(url, { headers: { Range: 'bytes=0-0' } });
       expect(head.status).toBe(200);
       expect(partial.status).toBe(206);
       for (const result of [head, partial]) {
@@ -150,7 +178,7 @@ describe('anonymous upload and direct delivery', () => {
       }
       expect(new Uint8Array(await partial.arrayBuffer())).toEqual(body.slice(0, 1));
       expect((await call(`/api/files/${id}/delete`, { method: 'POST', body: JSON.stringify({ token }) })).status).toBe(200);
-      expect((await call(url)).status).toBe(410);
+      expect((await followShortLink(url)).status).toBe(410);
     }
   });
 
@@ -159,7 +187,7 @@ describe('anonymous upload and direct delivery', () => {
     const uploaded = await call('/api/uploads', { method: 'POST', body, headers: { 'CF-Connecting-IP': `192.0.2.${++ip}` } });
     expect(uploaded.status).toBe(201);
     const { url } = await uploaded.json<{ url: string }>();
-    const response = await call(url);
+    const response = await followShortLink(url);
     expect(response.headers.get('Content-Type')).toBe('application/octet-stream');
     expect(response.headers.get('Content-Disposition')).toMatch(/^attachment; filename="file"/);
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(body);
@@ -168,23 +196,23 @@ describe('anonymous upload and direct delivery', () => {
   it('implements HEAD and byte range requests, including suffixes, open ends, and errors', async () => {
     const { url } = await saved();
     for (const [header, start, length] of [['bytes=0-4', 0, 5], ['bytes=-8', pdf.length - 8, 8], ['bytes=5-', 5, pdf.length - 5], ['bytes=0-999999', 0, pdf.length]] as const) {
-      const response = await call(url, { headers: { Range: header } });
+      const response = await followShortLink(url, { headers: { Range: header } });
       expect(response.status).toBe(206);
       expect(response.headers.get('Content-Length')).toBe(String(length));
       expect(response.headers.get('Content-Range')).toBe(`bytes ${start}-${start + length - 1}/${pdf.length}`);
       expect(new Uint8Array(await response.arrayBuffer())).toEqual(pdf.slice(start, start + length));
     }
     for (const header of ['bytes=9999999-', 'bytes=-0', 'bytes=8-2', 'bytes=0-1,4-5', 'garbage']) {
-      const response = await call(url, { headers: { Range: header } });
+      const response = await followShortLink(url, { headers: { Range: header } });
       expect(response.status).toBe(416);
       expect(response.headers.get('Content-Range')).toBe(`bytes */${pdf.length}`);
       expect(await response.text()).toBe('');
     }
-    const head = await call(url, { method: 'HEAD', headers: { Range: 'bytes=0-4' } });
+    const head = await followShortLink(url, { method: 'HEAD', headers: { Range: 'bytes=0-4' } });
     expect(head.status).toBe(200);
     expect(head.headers.get('Content-Length')).toBe(String(pdf.length));
     expect(await head.text()).toBe('');
-    const ifRange = await call(url, { headers: { Range: 'bytes=0-4', 'If-Range': '"unknown"' } });
+    const ifRange = await followShortLink(url, { headers: { Range: 'bytes=0-4', 'If-Range': '"unknown"' } });
     expect(ifRange.status).toBe(200);
     await ifRange.arrayBuffer();
   });
@@ -237,14 +265,14 @@ describe('anonymous upload and direct delivery', () => {
   it('does not expose a reservation while its object is being written', async () => {
     const { id, url } = await saved();
     await env.DB.prepare("UPDATE files SET status = 'pending' WHERE id = ?").bind(id).run();
-    expect((await call(url)).status).toBe(404);
+    expect((await followShortLink(url)).status).toBe(404);
   });
 
   it('reports missing storage as unavailable', async () => {
     const { id, url } = await saved();
     await env.PDFS.delete(`pdf/${id}`);
-    expect((await call(url)).status).toBe(503);
-    const head = await call(url, { method: 'HEAD' });
+    expect((await followShortLink(url)).status).toBe(503);
+    const head = await followShortLink(url, { method: 'HEAD' });
     expect(head.status).toBe(503);
     expect(await head.text()).toBe('');
   });
@@ -273,11 +301,11 @@ describe('expiration, deletion, and cleanup', () => {
     const expires = (await row(id))!.expires_at;
     const clock = vi.spyOn(Date, 'now');
     clock.mockReturnValue(expires - 1);
-    const before = await call(url);
+    const before = await followShortLink(url);
     expect(before.status).toBe(200); await before.arrayBuffer();
     expect((await row(id))!.expires_at).toBe(expires);
     clock.mockReturnValue(expires);
-    for (const init of [{}, { method: 'HEAD' }, { headers: { Range: 'bytes=0-4' } }]) expect((await call(url, init)).status).toBe(410);
+    for (const init of [{}, { method: 'HEAD' }, { headers: { Range: 'bytes=0-4' } }]) expect((await followShortLink(url, init)).status).toBe(410);
   });
 
   it('requires a correct token and POST; GET and previews never delete', async () => {
@@ -287,7 +315,7 @@ describe('expiration, deletion, and cleanup', () => {
     expect((await row(id))!.status).toBe('ready');
     const response = await call(`/api/files/${id}/delete`, { method: 'POST', body: JSON.stringify({ token }) });
     expect(response.status).toBe(200);
-    expect((await call(url)).status).toBe(410);
+    expect((await followShortLink(url)).status).toBe(410);
     expect(await env.PDFS.head(`pdf/${id}`)).toBeNull();
   });
 
@@ -295,7 +323,7 @@ describe('expiration, deletion, and cleanup', () => {
     const { id, token, url } = await saved();
     const broken = { delete: async () => { throw new Error('down'); } } as unknown as R2Bucket;
     expect((await call(`/api/files/${id}/delete`, { method: 'POST', body: JSON.stringify({ token }) }, { PDFS: broken })).status).toBe(200);
-    expect((await call(url)).status).toBe(410);
+    expect((await followShortLink(url)).status).toBe(410);
     expect(await env.PDFS.head(`pdf/${id}`)).not.toBeNull();
     await cleanup(env);
     await cleanup(env);
@@ -310,10 +338,10 @@ describe('expiration, deletion, and cleanup', () => {
     expect((await row(id))!.status).toBe('deleted');
     await cleanup(env, expires + HOUR);
     expect(await env.PDFS.head(`pdf/${id}`)).toBeNull();
-    expect((await call(url)).status).toBe(410);
+    expect((await followShortLink(url)).status).toBe(410);
     await cleanup(env, expires + HOUR + WEEK);
     expect(await row(id)).toBeNull();
-    expect((await call(url)).status).toBe(404);
+    expect((await followShortLink(url)).status).toBe(404);
   });
 
   it('reconciles old orphan objects and abandoned reservations, preserving active uploads', async () => {
