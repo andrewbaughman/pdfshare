@@ -6,7 +6,7 @@ export async function removeObject(env: Env, id: string, key: string, now: numbe
   await env.PDFS.delete(key);
   await env.DB.prepare(`UPDATE files SET status = 'deleted',
     deleted_at = COALESCE(deleted_at, ?), object_deleted_at = ?,
-    object_key = NULL, filename = NULL, size = 0, delete_hash = NULL WHERE id = ?`)
+    object_key = NULL, filename = NULL, content_type = NULL, size = 0, delete_hash = NULL WHERE id = ?`)
     .bind(now, now, id).run();
 }
 

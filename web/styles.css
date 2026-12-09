@@ -163,19 +163,6 @@
                                                           line-height:1.8;
                                                           color:#7a8475;
                                                           margin:18px 0 0}
-                                                          .features{
-                                                            grid-column:1/-1;
-                                                            display:flex;
-                                                            gap:36px;
-                                                            padding-top:24px;
-                                                            color:#66735e;
-                                                            font-size:12px}
-                                                            .features b{
-                                                              font-weight:500;
-                                                              font-size:10px;
-                                                              letter-spacing:1px;
-                                                              margin-right:8px;
-                                                              color:#a1ab97}
                                                               footer{
                                                                 border-top:1px solid #dedfd5;
                                                                 display:flex;
@@ -335,13 +322,6 @@
                                                                                                                                                   margin-bottom:18px}
                                                                                                                                                   .lede{
                                                                                                                                                     font-size:15px}
-                                                                                                                                                    .features{
-                                                                                                                                                      gap:18px;
-                                                                                                                                                      justify-content:space-between;
-                                                                                                                                                      padding-top:8px;
-                                                                                                                                                      font-size:10px}
-                                                                                                                                                      .features b{
-                                                                                                                                                        display:none}
                                                                                                                                                         .card{
                                                                                                                                                           padding:22px}
                                                                                                                                                           .qr-row{

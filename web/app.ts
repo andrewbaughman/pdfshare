@@ -32,7 +32,7 @@ async function deletionPage(): Promise<void> {
       });
       const result = await response.json() as { error?: string };
       if (!response.ok) throw new Error(result.error || 'Deletion failed. Please try again.');
-      button.textContent = 'PDF deleted';
+      button.textContent = 'File deleted';
       message('The public link and QR code no longer provide access.');
     } catch (error) { button.disabled = false; message((error as Error).message, true); }
   });
@@ -60,7 +60,7 @@ async function uploadPage(): Promise<void> {
     button.disabled = busy || !config.uploadsEnabled || !selected || (!config.local && !token);
     el('upload-hint').textContent = busy ? 'Creating your sharing link…'
       : !config.uploadsEnabled ? 'Uploads are temporarily paused.'
-      : !selected ? 'Choose a PDF to get started.'
+      : !selected ? 'Choose a file to get started.'
       : !config.local && !token ? 'Complete the verification above to enable sharing.'
       : 'Ready to create your sharing link.';
   };
@@ -69,11 +69,11 @@ async function uploadPage(): Promise<void> {
   function select(file?: File) {
     selected = undefined;
     if (!file) { update(); return; }
-    if (!/\.pdf$/i.test(file.name) || file.size > config.maxBytes || file.size === 0) {
+    if (file.size > config.maxBytes || file.size === 0) {
       input.value = '';
-      el('file-label').textContent = 'Drop your PDF here';
+      el('file-label').textContent = 'Drop your file here';
       el('file-detail').textContent = 'or browse files';
-      message('Choose a non-empty PDF up to 25 MiB.', true); update(); return;
+      message('Choose a non-empty file up to 25 MiB.', true); update(); return;
     }
     selected = file;
     el('file-label').textContent = file.name;
@@ -108,13 +108,12 @@ async function uploadPage(): Promise<void> {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', '/api/uploads');
     xhr.timeout = 120_000;
-    xhr.setRequestHeader('Content-Type', 'application/pdf');
     xhr.setRequestHeader('X-File-Name', encodeURIComponent(selected.name));
     if (token) xhr.setRequestHeader('X-Turnstile-Token', token);
     xhr.upload.onprogress = (event) => {
       const progress = event.lengthComputable ? Math.round(event.loaded / event.total * 100) : 0;
       el<HTMLProgressElement>('progress').value = progress;
-      el('progress-label').textContent = progress === 100 ? 'Checking and saving your PDF…' : `Uploading… ${progress}%`;
+      el('progress-label').textContent = progress === 100 ? 'Saving your file…' : `Uploading… ${progress}%`;
     };
     const finish = () => {
       busy = false; input.disabled = false; el('progress-wrap').hidden = true;
@@ -134,7 +133,7 @@ async function uploadPage(): Promise<void> {
         try {
           await QRCode.toCanvas(el<HTMLCanvasElement>('qr'), result.url, { width: 240, margin: 3, errorCorrectionLevel: 'M', color: { dark: '#182d25', light: '#ffffff' } });
           el<HTMLAnchorElement>('download-qr').href = el<HTMLCanvasElement>('qr').toDataURL('image/png');
-        } catch { message('Your PDF is ready, but the QR code could not be created. Keep the links above.', true); }
+        } catch { message('Your file is ready, but the QR code could not be created. Keep the links above.', true); }
         el<HTMLInputElement>('share-url').focus();
       } catch (error) { message((error as Error).message, true); }
     };

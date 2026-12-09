@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Share a PDF with a link and QR code. No account. Automatically deleted after seven days.">
-  <title>PDFshare — a simple way to share a PDF</title>
+  <meta name="description" content="Share any file with a link and QR code. No account needed. Links expire after seven days.">
+  <title>PDFshare — Share a file</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/styles.css">
   <script src="/app.js" defer></script>
 </head>
@@ -11,38 +11,37 @@
   <div class="shell">
     <header><a class="wordmark" href="/" aria-label="PDFshare home"><img class="mark" src="/favicon.svg" width="34" height="34" alt=""> PDFshare</a><span class="badge">No account needed</span></header>
     <main>
-      <div class="intro"><p class="eyebrow">A FILE. A LINK. THAT’S IT.</p><h1>Your PDF,<br><span>ready to share.</span></h1><p class="lede">Upload a PDF. Get a link and a QR code.<br>It takes care of itself in seven days.</p></div>
+      <div class="intro"><p class="eyebrow">A FILE. A LINK. THAT’S IT.</p><h1>Your file,<br><span>ready to share.</span></h1><p class="lede">Upload any file to get a link and a QR code.<br>Links expire after seven days.</p></div>
       <section class="card" aria-labelledby="upload-title">
         <div id="upload-panel">
-          <h2 id="upload-title" class="sr-only">Upload your PDF</h2>
+          <h2 id="upload-title" class="sr-only">Upload your file</h2>
           <form id="upload-form">
             <label class="dropzone" id="dropzone" for="file">
               <span class="file-icon" aria-hidden="true">↑</span>
-              <strong id="file-label">Drop your PDF here</strong>
+              <strong id="file-label">Drop your file here</strong>
               <span id="file-detail">or <span class="browse">browse files</span></span>
-              <span class="file-limit">PDF only · up to 25 MiB</span>
-              <input id="file" name="file" type="file" accept="application/pdf,.pdf" aria-label="Choose a PDF">
+              <span class="file-limit">Up to 25 MiB</span>
+              <input id="file" name="file" type="file" aria-label="Choose a file">
             </label>
             <div id="turnstile"></div>
             <button class="primary" id="upload-button" type="submit" aria-describedby="upload-hint" disabled>Create sharing link <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg></button>
-            <p id="upload-hint" class="upload-hint" role="status">Choose a PDF to get started.</p>
+            <p id="upload-hint" class="upload-hint" role="status">Choose a file to get started.</p>
             <div class="progress-wrap" id="progress-wrap" hidden><progress id="progress" max="100" value="0"></progress><p id="progress-label" role="status">Uploading…</p></div>
           </form>
-          <p class="privacy">Anyone with the link can view your PDF.<br>Only upload documents you’re happy to share publicly.</p>
+          <p class="privacy">Anyone with the link can open or download your file.</p>
         </div>
         <div id="result-panel" hidden>
-          <span class="success-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 12 4 4L19 6"/></svg></span><h2>Your PDF is ready.</h2>
-          <p class="muted">One link. Share it anywhere.</p>
+          <span class="success-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 12 4 4L19 6"/></svg></span><h2>Your file is ready.</h2>
+          <p class="muted">Supported files open in the browser. Other files download.</p>
           <label class="field-label" for="share-url">Public link</label>
           <div class="copy-row"><input id="share-url" readonly><button id="copy-link" class="secondary" type="button">Copy link</button></div>
-          <div class="qr-row"><canvas id="qr" aria-label="QR code for your public PDF link" role="img"></canvas><div><strong>Share it in the real world.</strong><p class="muted">Put the QR code on a screen,<br>a sign, or a printed page.</p><a id="download-qr" class="text-link" download="pdfshare-qr.png">Download QR code ↓</a></div></div>
+          <div class="qr-row"><canvas id="qr" aria-label="QR code for your public file link" role="img"></canvas><div><strong>Share it in the real world.</strong><p class="muted">Put the QR code on a screen,<br>a sign, or a printed page.</p><a id="download-qr" class="text-link" download="pdfshare-qr.png">Download QR code ↓</a></div></div>
           <p class="expiry">Available until <time id="expires"></time></p>
-          <details><summary>Need to delete it sooner?</summary><p>Save this private deletion link now. It won’t be shown again. Anyone with it can remove your PDF.</p><label class="sr-only" for="delete-url">Private deletion link</label><input id="delete-url" readonly><button id="copy-delete" class="secondary" type="button">Copy private link</button></details>
-          <button id="another" class="primary" type="button">Share another PDF <span aria-hidden="true">+</span></button>
+          <details><summary>Need to delete it sooner?</summary><p>Save this private deletion link now. It won’t be shown again. Anyone with it can remove your file.</p><label class="sr-only" for="delete-url">Private deletion link</label><input id="delete-url" readonly><button id="copy-delete" class="secondary" type="button">Copy private link</button></details>
+          <button id="another" class="primary" type="button">Share another file <span aria-hidden="true">+</span></button>
         </div>
         <p id="message" role="status" aria-live="polite"></p>
       </section>
-      <div class="features"><span><b>01</b> No sign-up</span><span><b>02</b> Opens as a PDF</span><span><b>03</b> Gone in 7 days</span></div>
     </main>
     <footer><span>Less friction. More sharing.</span><a id="abuse-link" hidden>Report abuse</a></footer>
   </div>

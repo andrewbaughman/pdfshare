@@ -25,8 +25,8 @@ async function upload(overrides: Partial<Env> = {}, body: BodyInit = pdf, header
   } }, overrides);
   return response;
 }
-async function saved() {
-  const response = await upload();
+async function saved(body: BodyInit = pdf, headers: Record<string, string> = {}) {
+  const response = await upload({}, body, headers);
   expect(response.status).toBe(201);
   const data = await response.json() as { url: string; deleteUrl: string; expiresAt: string };
   const id = new URL(data.url).pathname.split('/').pop()!;
@@ -56,6 +56,7 @@ describe('anonymous upload and direct delivery', () => {
     const stored = (await row(result.id))!;
     expect(stored.delete_hash).not.toBe(result.token);
     expect(stored.delete_hash).toHaveLength(64);
+    expect(stored.content_type).toBe('application/pdf');
     expect(stored.expires_at - stored.created_at).toBe(WEEK);
     expect(new Date(result.expiresAt).getTime()).toBe(stored.expires_at);
     expect((await saved()).id).not.toBe(result.id);
@@ -67,6 +68,85 @@ describe('anonymous upload and direct delivery', () => {
     expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff');
     expect(response.headers.has('Set-Cookie')).toBe(false);
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(pdf);
+  });
+
+  it('serves a legacy PDF row created without a content type', async () => {
+    const id = 'legacy'.padEnd(22, '_');
+    const now = Date.now();
+    await env.PDFS.put(`pdf/${id}`, pdf);
+    await env.DB.prepare(`INSERT INTO files (id, object_key, filename, size, status, created_at, expires_at)
+      VALUES (?, ?, ?, ?, 'ready', ?, ?)`).bind(id, `pdf/${id}`, 'legacy.pdf', pdf.length, now, now + WEEK).run();
+    expect((await row(id))!.content_type).toBeNull();
+    const response = await call(`/p/${id}`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Content-Type')).toBe('application/pdf');
+    expect(response.headers.get('Content-Disposition')).toMatch(/^inline; filename="legacy\.pdf"/);
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(pdf);
+  });
+
+  it('selects an inline type from the bytes even when the browser declares another type', async () => {
+    const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7v8AAAAASUVORK5CYII='),
+      character => character.charCodeAt(0));
+    for (const [filename, type, body] of [
+      ['report', 'application/pdf', pdf],
+      ['pixel.png', 'image/png', png],
+      ['résumé.txt', 'text/plain; charset=utf-8', new TextEncoder().encode('Résumé in UTF-8.\n')],
+    ] as const) {
+      const { id, url } = await saved(body, { 'X-File-Name': encodeURIComponent(filename), 'Content-Type': 'application/octet-stream' });
+      expect((await row(id))!.content_type).toBe(type);
+      const response = await call(url);
+      expect(response.status).toBe(200);
+      expect(response.headers.get('Content-Type')).toBe(type);
+      expect(response.headers.get('Content-Disposition')).toMatch(/^inline;/);
+      expect(response.headers.get('Content-Disposition')).toContain(`filename*=UTF-8''${encodeURIComponent(filename)}`);
+      expect(new Uint8Array(await response.arrayBuffer())).toEqual(body);
+    }
+  });
+
+  it('downloads unrecognized files and markup with a safe filename and the original bytes', async () => {
+    const text = new TextEncoder();
+    const zip = Uint8Array.of(0x50, 0x4b, 5, 6, ...new Uint8Array(18));
+    const longName = `${'á'.repeat(125)}.zip`;
+    for (const [name, filename, declaredType, body] of [
+      [`folder/${longName}`, `${'á'.repeat(116)}.zip`, 'image/png', zip],
+      ['document.pdf', 'document.pdf', 'application/pdf', text.encode('%PDF-1.7\ninvalid\n%%EOF')],
+      ['outline.html', 'outline.html', 'text/plain', text.encode('<!doctype html><p>Example</p>')],
+      ['picture.txt', 'picture.txt', 'image/png', text.encode('\ufeff  <svg xmlns="http://www.w3.org/2000/svg"/>')],
+      ['incomplete.txt', 'incomplete.txt', 'text/plain', Uint8Array.of(0x61, 0xc3)],
+      ['data.unknown', 'data.unknown', 'text/plain', text.encode('Example data')],
+    ] as const) {
+      const { url, id, token } = await saved(body, { 'X-File-Name': encodeURIComponent(name), 'Content-Type': declaredType });
+      const response = await call(url);
+      expect(response.status).toBe(200);
+      expect(response.headers.get('Content-Type')).toBe('application/octet-stream');
+      const disposition = response.headers.get('Content-Disposition');
+      expect(disposition).toMatch(/^attachment;/);
+      expect(disposition).toContain(`filename*=UTF-8''${encodeURIComponent(filename)}`);
+      expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff');
+      expect(new Uint8Array(await response.arrayBuffer())).toEqual(body);
+      const head = await call(url, { method: 'HEAD' });
+      const partial = await call(url, { headers: { Range: 'bytes=0-0' } });
+      expect(head.status).toBe(200);
+      expect(partial.status).toBe(206);
+      for (const result of [head, partial]) {
+        expect(result.headers.get('Content-Type')).toBe('application/octet-stream');
+        expect(result.headers.get('Content-Disposition')).toBe(disposition);
+      }
+      expect(new Uint8Array(await partial.arrayBuffer())).toEqual(body.slice(0, 1));
+      expect((await call(`/api/files/${id}/delete`, { method: 'POST', body: JSON.stringify({ token }) })).status).toBe(200);
+      expect((await call(url)).status).toBe(410);
+    }
+  });
+
+  it('accepts raw uploads without a browser-provided filename or type', async () => {
+    const body = Uint8Array.of(0, 255, 42);
+    const uploaded = await call('/api/uploads', { method: 'POST', body, headers: { 'CF-Connecting-IP': `192.0.2.${++ip}` } });
+    expect(uploaded.status).toBe(201);
+    const { url } = await uploaded.json<{ url: string }>();
+    const response = await call(url);
+    expect(response.headers.get('Content-Type')).toBe('application/octet-stream');
+    expect(response.headers.get('Content-Disposition')).toMatch(/^attachment; filename="file"/);
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(body);
   });
 
   it('implements HEAD and byte range requests, including suffixes, open ends, and errors', async () => {
@@ -93,19 +173,9 @@ describe('anonymous upload and direct delivery', () => {
     await ifRange.arrayBuffer();
   });
 
-  it('rejects invalid, encrypted, empty and oversized files', async () => {
-    for (const bytes of [new Uint8Array(), new TextEncoder().encode('not pdf'), new TextEncoder().encode('%PDF-1.7\ninvalid\n%%EOF')]) {
-      expect((await upload({}, bytes)).status).toBe(400);
-    }
-    expect((await upload({}, pdf, { 'Content-Type': 'text/plain' })).status).toBe(415);
+  it('rejects empty and oversized files', async () => {
+    expect((await upload({}, new Uint8Array())).status).toBe(400);
     expect((await upload({}, pdf, { 'Content-Length': String(MAX_BYTES + 1) })).status).toBe(413);
-    const encrypted = await PDFDocument.create();
-    encrypted.addPage();
-    // An Encrypt entry is sufficient to exercise pdf-lib's encrypted-document
-    // rejection, without introducing an encryption dependency just for tests.
-    const plain = new TextDecoder().decode(await encrypted.save({ useObjectStreams: false }));
-    const encryptionMarked = new TextEncoder().encode(plain.replace('/Root', '/Encrypt << /Filter /Standard >> /Root'));
-    expect((await upload({}, encryptionMarked)).status).toBe(400);
     expect((await env.DB.prepare('SELECT COUNT(*) AS count FROM files').first<{count:number}>())!.count).toBe(0);
   });
 
@@ -154,7 +224,7 @@ describe('anonymous upload and direct delivery', () => {
     expect((await call(url)).status).toBe(404);
   });
 
-  it('reports missing storage as unavailable rather than returning an empty PDF', async () => {
+  it('reports missing storage as unavailable', async () => {
     const { id, url } = await saved();
     await env.PDFS.delete(`pdf/${id}`);
     expect((await call(url)).status).toBe(503);
@@ -243,11 +313,18 @@ describe('expiration, deletion, and cleanup', () => {
     expect(await env.PDFS.head(`pdf/${active.id}`)).not.toBeNull();
   });
 
-  it('keeps the PDF origin isolated and never falls back to the upload website', async () => {
+  it('keeps the file origin isolated from the upload website', async () => {
     const production = { APP_ORIGIN: 'https://share.test', PDF_ORIGIN: 'https://pdf.test', LOCAL_DEV: 'false' };
     for (const path of ['/', '/api/config', '/delete', '/index.html', '/missing']) expect((await call(`https://pdf.test${path}`, {}, production)).status).toBe(404);
     expect((await call('https://share.test/p/aaaaaaaaaaaaaaaaaaaaaa', {}, production)).status).toBe(404);
     const response = await call('https://pdf.test/p/aaaaaaaaaaaaaaaaaaaaaa', { method: 'HEAD' }, production);
     expect(response.status).toBe(404); expect(await response.text()).toBe('');
+    const { id } = await saved(new TextEncoder().encode('Separate origin.'), { 'X-File-Name': 'note.txt' });
+    expect((await call(`https://share.test/p/${id}`, {}, production)).status).toBe(404);
+    const file = await call(`https://pdf.test/p/${id}`, {}, production);
+    expect(file.status).toBe(200);
+    expect(file.headers.get('Content-Type')).toBe('text/plain; charset=utf-8');
+    expect(file.headers.has('Access-Control-Allow-Origin')).toBe(false);
+    expect(await file.text()).toBe('Separate origin.');
   });
 });

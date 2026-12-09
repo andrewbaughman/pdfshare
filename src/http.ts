@@ -55,16 +55,24 @@ export async function hashToken(token: string): Promise<string> {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export function safeFilename(encoded: string | null): string {
-  let name = 'document.pdf';
+export function safeFilename(encoded: string | null): string | null {
+  let name = '';
   try { if (encoded) name = decodeURIComponent(encoded); } catch { /* use default */ }
-  name = name.split(/[\\/]/).pop()!.replace(/[\x00-\x1f\x7f]/g, '').trim();
-  name = Array.from(name).slice(0, 120).join('') || 'document.pdf';
-  return /\.pdf$/i.test(name) ? name : `${name}.pdf`;
+  name = name.split(/[\\/]/).pop()!.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '').trim();
+  if (!name || name === '.' || name === '..') return null;
+  const limit = 120;
+  const characters = Array.from(name);
+  if (characters.length <= limit) return name;
+  const dot = characters.lastIndexOf('.');
+  const extensionLength = characters.length - dot;
+  if (dot > 0 && extensionLength < limit) {
+    return characters.slice(0, limit - extensionLength).join('') + characters.slice(dot).join('');
+  }
+  return characters.slice(0, limit).join('');
 }
 
-export function disposition(name: string): string {
+export function disposition(name: string, mode: 'inline' | 'attachment'): string {
   const fallback = name.replace(/[^a-zA-Z0-9 ._-]/g, '_');
   const encoded = encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
-  return `inline; filename="${fallback}"; filename*=UTF-8''${encoded}`;
+  return `${mode}; filename="${fallback}"; filename*=UTF-8''${encoded}`;
 }

@@ -17,16 +17,16 @@ function websiteHeaders(response: Response): Response {
 async function route(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const appOrigin = new URL(env.APP_ORIGIN).origin;
-  const pdfOrigin = new URL(env.PDF_ORIGIN).origin;
-  if (!localMode(env) && (appOrigin === pdfOrigin || !appOrigin.startsWith('https:') || !pdfOrigin.startsWith('https:'))) {
+  const fileOrigin = new URL(env.PDF_ORIGIN).origin;
+  if (!localMode(env) && (appOrigin === fileOrigin || !appOrigin.startsWith('https:') || !fileOrigin.startsWith('https:'))) {
     throw new HttpError(503, 'The service is not configured.');
   }
-  const pdfRoute = /^\/p\/([A-Za-z0-9_-]+)$/.exec(url.pathname);
-  if (url.origin === pdfOrigin && pdfRoute && ID_PATTERN.test(pdfRoute[1])) {
+  const fileRoute = /^\/p\/([A-Za-z0-9_-]+)$/.exec(url.pathname);
+  if (url.origin === fileOrigin && fileRoute && ID_PATTERN.test(fileRoute[1])) {
     if (!['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD', 'Cache-Control': 'no-store' } });
-    return deliver(request, env, pdfRoute[1]);
+    return deliver(request, env, fileRoute[1]);
   }
-  // The PDF hostname has no website fallback, APIs, cookies, or CORS headers.
+  // The file hostname has no website fallback, APIs, cookies, or CORS headers.
   if (url.origin !== appOrigin || url.pathname.startsWith('/p/')) throw new HttpError(404, 'Not found.');
   if (url.pathname.startsWith('/api/')) {
     if (request.method === 'POST' && request.headers.get('Origin') !== appOrigin) {
@@ -56,7 +56,7 @@ export default {
     catch (error) {
       if (error instanceof HttpError) response = json({ error: error.message }, error.status);
       else {
-        console.error('request_failed'); // Do not log URLs, tokens, filenames, or document contents.
+        console.error('request_failed'); // Do not log URLs, tokens, filenames, or file contents.
         response = json({ error: 'The service is temporarily unavailable. Please try again.' }, 503);
       }
     }
