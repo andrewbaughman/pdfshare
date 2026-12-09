@@ -60,8 +60,8 @@ Staging and production infrastructure are provisioned in Cloudflare:
 
 **Current activation state: Workers Paid activated; uploads enabled.** The account
 has the $5/month Workers Paid subscription, plus any usage over its allowances.
-Both environments use the configured 1,000 ms CPU limit and
-`UPLOADS_ENABLED=true`. Turnstile remains required outside local development.
+Both environments use the configured 1,000 ms CPU limit. `UPLOADS_ENABLED` is
+managed separately in each Worker's Cloudflare dashboard settings. Turnstile remains required outside local development.
 Choose a file and complete verification to enable the sharing button.
 
 Each environment has a separate private R2 bucket, migrated D1 database, Turnstile
@@ -81,7 +81,7 @@ To validate and update a deployment:
 
 1. Authenticate Wrangler using the existing secure environment token (or
    `npx wrangler login` on your own machine). Do not commit credential values.
-2. Keep `UPLOADS_ENABLED=true` in staging for upload checks, then run:
+2. Confirm `UPLOADS_ENABLED=true` in staging for upload checks, then run:
 
    ```sh
    npm ci
@@ -95,15 +95,25 @@ To validate and update a deployment:
    public links or QR codes to check inline viewing and downloading, then remove
    the samples via their private links. Confirm actual Cron executions in
    Cloudflare.
-4. Keep `UPLOADS_ENABLED=true` in production for normal operation, then run:
+4. Confirm `UPLOADS_ENABLED=true` in production for normal operation, then run:
 
    ```sh
    npm run db:production
    npm run deploy:production
    ```
 
-5. Repeat a small production smoke test and remove its file. Set
-   `UPLOADS_ENABLED=false` and redeploy to pause uploads again if needed.
+5. Repeat a small production smoke test and remove its file.
+
+**Pause or resume uploads:** In Cloudflare, open Workers & Pages, select `pdfshare`
+for production (or `pdfshare-staging` for staging), and edit the text variable
+`UPLOADS_ENABLED` under Settings → Variables and Secrets. Set it to `false` to
+pause or `true` to resume, then deploy/save the resulting Worker version in the
+dashboard. Existing links remain available until expiry or deletion. Each Worker
+must have this variable configured: a missing or non-`true` value pauses uploads.
+It is intentionally omitted from remote Wrangler vars; `keep_vars` preserves
+dashboard-managed variables across Wrangler deployments. Local development keeps
+its own `true` setting. Other dashboard-managed variables are also preserved, so
+remove obsolete ones explicitly in the dashboard.
 
 Apply migrations before deploying the new application code. Migration
 `0002_file_content_type.sql` adds a nullable column. Existing PDFs keep their
