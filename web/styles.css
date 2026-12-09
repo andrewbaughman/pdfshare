@@ -174,11 +174,16 @@
   text-align:center;
 }
 .privacy{
-                                                          font-size:11px;
+                                                          font-size:13px;
                                                           text-align:center;
-                                                          line-height:1.8;
-                                                          color:#7a8475;
+                                                          line-height:1.5;
+                                                          color:#405b45;
+                                                          background:#edf3e8;
+                                                          border:1px solid #d4e2cc;
+                                                          border-radius:9px;
+                                                          padding:12px;
                                                           margin:18px 0 0}
+.privacy strong { color:#244b36; }
                                                               footer{
                                                                 border-top:1px solid #dedfd5;
                                                                 display:flex;
