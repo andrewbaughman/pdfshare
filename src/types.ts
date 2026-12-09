@@ -8,6 +8,8 @@ export interface Env {
   TURNSTILE_SITE_KEY: string;
   TURNSTILE_SECRET_KEY?: string;
   ABUSE_EMAIL: string;
+  SUPPORT_URL: string;
+  FEEDBACK_EMAIL: string;
   STORAGE_BUDGET_BYTES: string;
   UPLOADS_ENABLED: string;
   LOCAL_DEV?: string;
@@ -16,9 +18,9 @@ export interface Env {
 export interface FileRow {
   id: string;
   public_code: string | null;
+  content_type: string | null;
   object_key: string | null;
   filename: string | null;
-  content_type: string | null;
   size: number;
   delete_hash: string | null;
   status: 'pending' | 'ready' | 'deleted';
@@ -30,9 +32,9 @@ export interface FileRow {
 
 export const MAX_BYTES = 25 * 1024 * 1024;
 export const WEEK = 7 * 24 * 60 * 60 * 1000;
+export const PUBLIC_CODE_PATTERN = /^(?:[A-Za-z0-9_-]{4}|[A-Z0-9]{5}|[A-Za-z0-9_-]{6}|[A-Za-z0-9_-]{10})$/;
 export const HOUR = 60 * 60 * 1000;
 export const ID_PATTERN = /^[A-Za-z0-9_-]{22}$/;
-export const PUBLIC_CODE_PATTERN = /^(?:[A-Za-z0-9_-]{4}|[A-Z0-9]{5}|[A-Za-z0-9_-]{6}|[A-Za-z0-9_-]{10})$/;
 
 export function localMode(env: Env): boolean {
   const app = new URL(env.APP_ORIGIN);

@@ -1,6 +1,6 @@
 import QRCode from 'qrcode';
 
-type Config = { siteKey: string; local: boolean; maxBytes: number; uploadsEnabled: boolean; abuseEmail: string };
+type Config = { siteKey: string; local: boolean; maxBytes: number; uploadsEnabled: boolean; abuseEmail: string; supportUrl: string; feedbackEmail: string };
 type UploadResult = { url: string; deleteUrl: string; expiresAt: string };
 interface Turnstile {
   render(container: HTMLElement, options: Record<string, unknown>): string;
@@ -53,6 +53,18 @@ async function uploadPage(): Promise<void> {
     if (!response.ok) throw new Error();
     config = await response.json() as Config;
   } catch { message('Unable to connect. Please reload the page.', true); return; }
+  try {
+    const url = new URL(config.supportUrl);
+    if (url.protocol === 'https:' && !url.username && !url.password) {
+      const support = el<HTMLAnchorElement>('support-link');
+      support.href = url.href; support.hidden = false;
+    }
+  } catch { /* Leave the link hidden when not configured. */ }
+  if (/^[^\s@?&#]+@[^\s@?&#]+\.[^\s@?&#]+$/.test(config.feedbackEmail)) {
+    const feedback = el<HTMLAnchorElement>('feedback-link');
+    feedback.href = `mailto:${config.feedbackEmail}?subject=Quickshare%20feedback`;
+    feedback.hidden = false;
+  }
   const abuse = el<HTMLAnchorElement>('abuse-link');
   if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(config.abuseEmail)) {
     abuse.href = `mailto:${config.abuseEmail}?subject=Quickshare%20abuse%20report`;

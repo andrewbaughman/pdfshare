@@ -9,7 +9,7 @@
 </head>
 <body>
   <div class="shell">
-    <header><a class="wordmark" href="/" aria-label="Quickshare home"><img class="mark" src="/favicon.svg" width="34" height="34" alt=""> Quickshare</a></header>
+    <header><a class="wordmark" href="/" aria-label="Quickshare home"><img class="mark" src="/favicon.svg" width="34" height="34" alt=""> Quickshare</a><a id="support-link" class="support-link" target="_blank" rel="noopener noreferrer" hidden><span aria-hidden="true">☕</span> Buy me a coffee</a></header>
     <main>
       <div class="intro"><p class="eyebrow">A FILE. A LINK. THAT’S IT.</p><h1>Your file,<br><span>ready to share.</span></h1><p class="lede">Upload any file to get a link and a QR code.<br>Links expire after seven days.</p></div>
       <section class="card" aria-labelledby="upload-title">
@@ -43,7 +43,7 @@
         <p id="message" role="status" aria-live="polite"></p>
       </section>
     </main>
-    <footer><span>Less friction. More sharing.</span><a id="abuse-link" hidden>Report abuse</a></footer>
+    <footer><span>Less friction. More sharing.</span><nav aria-label="Contact"><a id="feedback-link" hidden>Send feedback</a><a id="abuse-link" hidden>Report abuse</a></nav></footer>
   </div>
 </body>
 </html>
