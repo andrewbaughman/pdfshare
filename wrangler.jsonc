@@ -4,6 +4,7 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-10-30",
   "workers_dev": false,
+  "keep_vars": true,
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
@@ -73,7 +74,6 @@
         "ABUSE_EMAIL": "",
         "SUPPORT_URL": "https://buymeacoffee.com/andrewbaughman",
         "FEEDBACK_EMAIL": "quickshare@mail.atbaughman.com",
-        "UPLOADS_ENABLED": "true",
         "STORAGE_BUDGET_BYTES": "1073741824"
       },
       "d1_databases": [
@@ -112,7 +112,6 @@
         "ABUSE_EMAIL": "",
         "SUPPORT_URL": "https://buymeacoffee.com/andrewbaughman",
         "FEEDBACK_EMAIL": "quickshare@mail.atbaughman.com",
-        "UPLOADS_ENABLED": "true",
         "STORAGE_BUDGET_BYTES": "10737418240"
       },
       "d1_databases": [
