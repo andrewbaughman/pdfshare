@@ -110,8 +110,8 @@
         "PDF_ORIGIN": "https://pdfshare-files.empty-mouse-f437.workers.dev",
         "TURNSTILE_SITE_KEY": "0x4AAAAAAFuq-MGtFZd_k2Yu",
         "ABUSE_EMAIL": "",
-        "SUPPORT_URL": "",
-        "FEEDBACK_EMAIL": "",
+        "SUPPORT_URL": "https://buymeacoffee.com/andrewbaughman",
+        "FEEDBACK_EMAIL": "quickshare@mail.atbaughman.com",
         "UPLOADS_ENABLED": "true",
         "STORAGE_BUDGET_BYTES": "10737418240"
       },
