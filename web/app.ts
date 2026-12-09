@@ -12,8 +12,16 @@ const message = (text: string, error = false) => {
   el('message').textContent = text;
   el('message').classList.toggle('error', error);
 };
-async function copy(value: string): Promise<void> {
-  try { await navigator.clipboard.writeText(value); message('Copied to clipboard.'); }
+const copyTimers = new WeakMap<HTMLButtonElement, number>();
+async function copy(value: string, button: HTMLButtonElement): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(value);
+    const label = button.dataset.copyLabel ||= button.textContent || 'Copy';
+    const previous = copyTimers.get(button);
+    if (previous) clearTimeout(previous);
+    button.textContent = 'Copied!';
+    copyTimers.set(button, window.setTimeout(() => { button.textContent = label; copyTimers.delete(button); }, 2000));
+  }
   catch { message('Select the link and copy it manually.', true); }
 }
 
@@ -47,7 +55,7 @@ async function uploadPage(): Promise<void> {
   } catch { message('Unable to connect. Please reload the page.', true); return; }
   const abuse = el<HTMLAnchorElement>('abuse-link');
   if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(config.abuseEmail)) {
-    abuse.href = `mailto:${config.abuseEmail}?subject=PDFshare%20abuse%20report`;
+    abuse.href = `mailto:${config.abuseEmail}?subject=Quickshare%20abuse%20report`;
     abuse.hidden = false;
   }
   const input = el<HTMLInputElement>('file');
@@ -56,29 +64,41 @@ async function uploadPage(): Promise<void> {
   let token = '';
   let widget: string | undefined;
   let busy = false;
+  const showVerification = () => {
+    const container = el('turnstile');
+    container.hidden = !selected || config.local || !config.uploadsEnabled;
+    if (!container.hidden && widget === undefined && window.turnstile) {
+      widget = window.turnstile.render(container, {
+        sitekey: config.siteKey, action: 'upload',
+        callback: (value: string) => { token = value; update(); },
+        'expired-callback': () => { token = ''; update(); },
+        'error-callback': () => { token = ''; update(); message('Verification failed. Please reload or try again.', true); },
+      });
+    }
+  };
   const update = () => {
     button.disabled = busy || !config.uploadsEnabled || !selected || (!config.local && !token);
     el('upload-hint').textContent = busy ? 'Creating your sharing link…'
       : !config.uploadsEnabled ? 'Uploads are temporarily paused.'
       : !selected ? 'Choose a file to get started.'
-      : !config.local && !token ? 'Complete the verification above to enable sharing.'
+      : !config.local && !token ? 'Complete the verification below to enable sharing.'
       : 'Ready to create your sharing link.';
   };
   update();
   if (!config.uploadsEnabled) message('Uploads are temporarily paused.', true);
   function select(file?: File) {
     selected = undefined;
-    if (!file) { update(); return; }
+    if (!file) { showVerification(); update(); return; }
     if (file.size > config.maxBytes || file.size === 0) {
       input.value = '';
       el('file-label').textContent = 'Drop your file here';
       el('file-detail').textContent = 'or browse files';
-      message('Choose a non-empty file up to 25 MiB.', true); update(); return;
+      message('Choose a non-empty file up to 25 MiB.', true); showVerification(); update(); return;
     }
     selected = file;
     el('file-label').textContent = file.name;
     el('file-detail').textContent = `${(file.size / 1024 / 1024).toFixed(2)} MiB · select another file to change`;
-    message(''); update();
+    message(''); showVerification(); update();
   }
   input.addEventListener('change', () => select(input.files?.[0]));
   const dropzone = el('dropzone');
@@ -89,14 +109,7 @@ async function uploadPage(): Promise<void> {
     const script = document.createElement('script');
     script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
     script.async = true;
-    script.onload = () => {
-      widget = window.turnstile!.render(el('turnstile'), {
-        sitekey: config.siteKey, action: 'upload',
-        callback: (value: string) => { token = value; update(); },
-        'expired-callback': () => { token = ''; update(); },
-        'error-callback': () => { token = ''; update(); message('Verification failed. Please reload or try again.', true); },
-      });
-    };
+    script.onload = showVerification;
     script.onerror = () => message('Verification could not load. Please reload the page.', true);
     document.head.append(script);
   }
@@ -134,15 +147,17 @@ async function uploadPage(): Promise<void> {
           await QRCode.toCanvas(el<HTMLCanvasElement>('qr'), result.url, { width: 240, margin: 3, errorCorrectionLevel: 'M', color: { dark: '#182d25', light: '#ffffff' } });
           el<HTMLAnchorElement>('download-qr').href = el<HTMLCanvasElement>('qr').toDataURL('image/png');
         } catch { message('Your file is ready, but the QR code could not be created. Keep the links above.', true); }
-        el<HTMLInputElement>('share-url').focus();
+        el('result-title').focus();
       } catch (error) { message((error as Error).message, true); }
     };
     const failed = () => { finish(); message('Upload interrupted. Please try again. An upload that completed on the server will expire automatically.', true); };
     xhr.onerror = failed; xhr.ontimeout = failed; xhr.onabort = failed;
     xhr.send(selected);
   });
-  el('copy-link').addEventListener('click', () => void copy(el<HTMLInputElement>('share-url').value));
-  el('copy-delete').addEventListener('click', () => void copy(el<HTMLInputElement>('delete-url').value));
+  const copyLink = el<HTMLButtonElement>('copy-link');
+  const copyDelete = el<HTMLButtonElement>('copy-delete');
+  copyLink.addEventListener('click', () => void copy(el<HTMLInputElement>('share-url').value, copyLink));
+  copyDelete.addEventListener('click', () => void copy(el<HTMLInputElement>('delete-url').value, copyDelete));
   el('another').addEventListener('click', () => location.reload());
 }
 void (location.pathname === '/delete' || location.pathname === '/delete.html' ? deletionPage() : uploadPage());

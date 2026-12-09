@@ -15,6 +15,7 @@ export interface Env {
 
 export interface FileRow {
   id: string;
+  public_code: string | null;
   object_key: string | null;
   filename: string | null;
   content_type: string | null;
@@ -31,6 +32,7 @@ export const MAX_BYTES = 25 * 1024 * 1024;
 export const WEEK = 7 * 24 * 60 * 60 * 1000;
 export const HOUR = 60 * 60 * 1000;
 export const ID_PATTERN = /^[A-Za-z0-9_-]{22}$/;
+export const PUBLIC_CODE_PATTERN = /^(?:[A-Za-z0-9_-]{4}|[A-Z0-9]{5}|[A-Za-z0-9_-]{6}|[A-Za-z0-9_-]{10})$/;
 
 export function localMode(env: Env): boolean {
   const app = new URL(env.APP_ORIGIN);

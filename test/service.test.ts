@@ -29,9 +29,10 @@ async function saved(body: BodyInit = pdf, headers: Record<string, string> = {})
   const response = await upload({}, body, headers);
   expect(response.status).toBe(201);
   const data = await response.json() as { url: string; deleteUrl: string; expiresAt: string };
-  const id = new URL(data.url).pathname.split('/').pop()!;
+  const code = new URL(data.url).pathname.slice(1);
+  const id = (await env.DB.prepare('SELECT id FROM files WHERE public_code = ?').bind(code).first<{id: string}>())!.id;
   const token = new URL(data.deleteUrl).hash.split('.')[1];
-  return { ...data, id, token };
+  return { ...data, id, token, code };
 }
 async function row(id: string) { return env.DB.prepare('SELECT * FROM files WHERE id = ?').bind(id).first<FileRow>(); }
 
@@ -51,6 +52,7 @@ afterEach(() => { vi.restoreAllMocks(); });
 describe('anonymous upload and direct delivery', () => {
   it('returns random links, a hashed deletion token, and an expiry exactly seven days away', async () => {
     const result = await saved();
+    expect(result.code).toMatch(/^[A-Z0-9]{5}$/);
     expect(result.id).toMatch(/^[A-Za-z0-9_-]{22}$/);
     expect(result.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
     const stored = (await row(result.id))!;
@@ -82,6 +84,12 @@ describe('anonymous upload and direct delivery', () => {
     expect(response.headers.get('Content-Type')).toBe('application/pdf');
     expect(response.headers.get('Content-Disposition')).toMatch(/^inline; filename="legacy\.pdf"/);
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(pdf);
+  });
+
+  it('continues to serve previously issued ten-character links', async () => {
+    const result = await saved();
+    await env.DB.prepare('UPDATE files SET public_code = ? WHERE id = ?').bind('abcdefghij', result.id).run();
+    expect((await call('/abcdefghij')).status).toBe(200);
   });
 
   it('selects an inline type from the bytes even when the browser declares another type', async () => {

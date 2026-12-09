@@ -2,7 +2,7 @@ import { cleanup } from './cleanup';
 import { deleteFile } from './deletion';
 import { deliver } from './delivery';
 import { HttpError, json } from './http';
-import { ID_PATTERN, localMode, MAX_BYTES, type Env } from './types';
+import { ID_PATTERN, PUBLIC_CODE_PATTERN, localMode, MAX_BYTES, type Env } from './types';
 import { upload } from './upload';
 
 function websiteHeaders(response: Response): Response {
@@ -25,6 +25,11 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (url.origin === fileOrigin && fileRoute && ID_PATTERN.test(fileRoute[1])) {
     if (!['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD', 'Cache-Control': 'no-store' } });
     return deliver(request, env, fileRoute[1]);
+  }
+  const shortRoute = /^\/([A-Za-z0-9_-]+)$/.exec(url.pathname);
+  if (url.origin === fileOrigin && shortRoute && PUBLIC_CODE_PATTERN.test(shortRoute[1]) && !(localMode(env) && url.pathname === '/delete')) {
+    if (!['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD', 'Cache-Control': 'no-store' } });
+    return deliver(request, env, shortRoute[1], true);
   }
   // The file hostname has no website fallback, APIs, cookies, or CORS headers.
   if (url.origin !== appOrigin || url.pathname.startsWith('/p/')) throw new HttpError(404, 'Not found.');

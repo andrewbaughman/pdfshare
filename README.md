@@ -1,4 +1,4 @@
-# PDFshare
+# Quickshare
 
 Anonymous file sharing on Cloudflare. Upload a file, copy its random public link,
 then download a QR code. The link opens supported formats in the browser's own
@@ -139,7 +139,7 @@ requests also count as Worker invocations in this configuration.
 - IDs have 128 random bits and private deletion tokens have 256. The Worker
   stores only token hashes. Anyone with a public link can open or download its
   file. Share links are marked noindex.
-- The file hostname serves `/p/<id>` links. Responses stream R2 bytes with
+- The file hostname serves short `/<code>` links and legacy `/p/<id>` links. Responses stream R2 bytes with
   no-store, nosniff, HEAD, and single byte-range support. Multiple ranges receive
   416. If-Range falls back to the full file.
 - At expiry, GET/HEAD/range requests return 410 even before cleanup. A previously
@@ -179,7 +179,8 @@ requests also count as Worker invocations in this configuration.
 
 **Abuse:** The footer links to the configured abuse email. Use an existing mailbox;
 Cloudflare Email Routing can forward that address without hosting another service.
-Do not forward file contents into logs. Get the public ID from `/p/<id>` and
+Do not forward file contents into logs. Get the public ID from a legacy `/p/<id>` link,
+or look up the internal ID by `public_code` in D1 for a short link, and
 run this credentialed operator command:
 
 ```sh

@@ -24,7 +24,7 @@ async function shareSelectedFile(page) {
   await page.locator('#upload-button').click();
   await page.waitForSelector('#result-panel:not([hidden])');
   const url = await page.locator('#share-url').inputValue();
-  assert.match(url, /\/p\/[A-Za-z0-9_-]{22}$/);
+  assert.match(url, /\/[A-Z0-9]{5}$/);
   return url;
 }
 
@@ -69,7 +69,26 @@ try {
   }
   assert.ok(ready, `Server did not start: ${logs}`);
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium', headless: true, args: ['--no-sandbox'] });
+  const verificationPage = await browser.newPage();
+  await verificationPage.route('**/api/config', route => route.fulfill({ json: { siteKey: 'test', local: false, maxBytes: 26214400, uploadsEnabled: true, abuseEmail: '' } }));
+  await verificationPage.route('https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit', route => route.fulfill({ contentType: 'application/javascript', body: 'window.turnstile = { render: (element, options) => { window.testVerification = options; element.textContent = "Verification"; return "widget"; }, reset: () => {} };' }));
+  await verificationPage.goto(origin);
+  await verificationPage.waitForFunction(() => window.turnstile);
+  assert.equal(await verificationPage.locator('#turnstile').isVisible(), false);
+  await verificationPage.locator('#file').setInputFiles({ name: 'test.txt', mimeType: 'text/plain', buffer: Buffer.from('test') });
+  await verificationPage.waitForFunction(() => window.testVerification);
+  assert.equal(await verificationPage.locator('#turnstile').isVisible(), true);
+  assert.match(await verificationPage.locator('#upload-hint').textContent(), /verification below/);
+  assert.equal(await verificationPage.locator('#upload-button').isDisabled(), true);
+  await verificationPage.evaluate(() => window.testVerification.callback('verified'));
+  assert.equal(await verificationPage.locator('#upload-button').isEnabled(), true);
+  await verificationPage.evaluate(() => window.testVerification['expired-callback']());
+  assert.equal(await verificationPage.locator('#upload-button').isDisabled(), true);
+  await verificationPage.locator('#file').setInputFiles([]);
+  assert.equal(await verificationPage.locator('#turnstile').isVisible(), false);
+  await verificationPage.close();
   const page = await browser.newPage();
+  await page.context().grantPermissions(['clipboard-write'], { origin });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const pdf = await PDFDocument.create();
@@ -77,6 +96,14 @@ try {
   const bytes = Buffer.from(await pdf.save());
   const url = await shareFile(page, 'browser-test.pdf', 'application/pdf', bytes);
   const deleteUrl = await page.locator('#delete-url').inputValue();
+  assert.match(url, /\/[A-Z0-9]{5}$/);
+  assert.notEqual(await page.evaluate(() => document.activeElement?.id), 'share-url');
+  assert.equal(await page.title(), 'Quickshare — Share a file');
+  await page.locator('#copy-link').click();
+  await page.waitForFunction(() => document.getElementById('copy-link').textContent === 'Copied!');
+  await page.locator('details summary').click();
+  await page.locator('#copy-delete').click();
+  await page.waitForFunction(() => document.getElementById('copy-delete').textContent === 'Copied!');
   await page.waitForFunction(() => document.getElementById('download-qr').hasAttribute('href'));
   const image = await page.locator('#qr').evaluate(canvas => {
     const ctx = canvas.getContext('2d');
@@ -86,7 +113,7 @@ try {
   const downloadEvent = page.waitForEvent('download');
   await page.locator('#download-qr').click();
   const download = await downloadEvent;
-  assert.equal(download.suggestedFilename(), 'pdfshare-qr.png');
+  assert.equal(download.suggestedFilename(), 'quickshare-qr.png');
   assert.equal(await download.failure(), null);
   const response = await fetch(url);
   assert.equal(response.headers.get('Content-Type'), 'application/pdf');

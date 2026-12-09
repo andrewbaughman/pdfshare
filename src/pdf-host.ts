@@ -4,7 +4,7 @@
 export default {
   async fetch(request, env): Promise<Response> {
     const url = new URL(request.url);
-    if (url.origin !== env.PDF_ORIGIN || !/^\/p\/[A-Za-z0-9_-]{22}$/.test(url.pathname)) {
+    if (url.origin !== env.PDF_ORIGIN || url.pathname === '/delete' || !/^(?:\/p\/[A-Za-z0-9_-]{22}|\/(?:[A-Za-z0-9_-]{4}|[A-Z0-9]{5}|[A-Za-z0-9_-]{6}|[A-Za-z0-9_-]{10}))$/.test(url.pathname)) {
       return new Response('Not found.', { status: 404, headers: { 'Cache-Control': 'no-store' } });
     }
     return env.APP.fetch(request);

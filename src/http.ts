@@ -50,6 +50,19 @@ export function randomToken(length: number): string {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+export function randomShareCode(): string {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+  let code = '';
+  while (code.length < 5) {
+    for (const byte of crypto.getRandomValues(new Uint8Array(8))) {
+      // 252 is the largest multiple of 36 below 256; discard the rest to avoid bias.
+      if (byte < 252) code += alphabet[byte % 36];
+      if (code.length === 5) break;
+    }
+  }
+  return code;
+}
+
 export async function hashToken(token: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
