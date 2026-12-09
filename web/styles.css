@@ -18,6 +18,22 @@
           justify-content:space-between;
           padding:30px 0;
           border-bottom:1px solid #dedfd5}
+        .support-link {
+          display:inline-flex;
+          align-items:center;
+          gap:7px;
+          padding:9px 14px;
+          border:1px solid #b8cbb5;
+          border-radius:999px;
+          background:#eaf2e5;
+          color:#24583f;
+          font-size:13px;
+          font-weight:650;
+          line-height:1.2;
+          text-decoration:none;
+          white-space:nowrap;
+        }
+        .support-link:hover { background:#dcebd7; border-color:#7da380 }
           .wordmark{
             text-decoration:none;
             color:inherit;
@@ -171,6 +187,8 @@
                                                                 padding:24px 0;
                                                                 font-size:11px;
                                                                 color:#7b8671}
+                                                              footer { flex-wrap:wrap }
+                                                              footer nav { display:flex; flex-wrap:wrap; gap:12px 20px }
                                                                 footer a{
                                                                   color:inherit}
                                                                   .muted{
@@ -304,6 +322,7 @@
                                                                                                                                   outline:3px solid #76a78d;
                                                                                                                                   outline-offset:3px}
                                                                                                                                   @media(max-width:760px){
+                                                                                                                                    .support-link { font-size:12px; padding:9px 11px }
                                                                                                                                     .shell{
                                                                                                                                       max-width:540px;
                                                                                                                                       padding:0 22px}

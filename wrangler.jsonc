@@ -32,6 +32,8 @@
         "PDF_ORIGIN": "http://localhost:8787",
         "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
         "ABUSE_EMAIL": "abuse@example.com",
+        "SUPPORT_URL": "",
+        "FEEDBACK_EMAIL": "",
         "UPLOADS_ENABLED": "true",
         "STORAGE_BUDGET_BYTES": "1073741824",
         "LOCAL_DEV": "true"
@@ -69,6 +71,8 @@
         "PDF_ORIGIN": "https://pdfshare-files-staging.empty-mouse-f437.workers.dev",
         "TURNSTILE_SITE_KEY": "0x4AAAAAAFuq97X78kO78k8z",
         "ABUSE_EMAIL": "",
+        "SUPPORT_URL": "https://buymeacoffee.com/andrewbaughman",
+        "FEEDBACK_EMAIL": "quickshare@mail.atbaughman.com",
         "UPLOADS_ENABLED": "true",
         "STORAGE_BUDGET_BYTES": "1073741824"
       },
@@ -106,6 +110,8 @@
         "PDF_ORIGIN": "https://pdfshare-files.empty-mouse-f437.workers.dev",
         "TURNSTILE_SITE_KEY": "0x4AAAAAAFuq-MGtFZd_k2Yu",
         "ABUSE_EMAIL": "",
+        "SUPPORT_URL": "",
+        "FEEDBACK_EMAIL": "",
         "UPLOADS_ENABLED": "true",
         "STORAGE_BUDGET_BYTES": "10737418240"
       },

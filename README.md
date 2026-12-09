@@ -72,6 +72,11 @@ are 1 GiB staging and 10 GiB production. An abuse email has not been supplied, s
 `ABUSE_EMAIL` is empty and the contact link stays hidden; configure a working
 contact address before broader promotion.
 
+Set `SUPPORT_URL` to your HTTPS Buy Me a Coffee profile URL and `FEEDBACK_EMAIL`
+to a public feedback mailbox in each environment's Wrangler vars. These values are
+public. Each footer link stays hidden until its value is configured; abuse reports
+continue to use the separate `ABUSE_EMAIL` setting.
+
 To validate and update a deployment:
 
 1. Authenticate Wrangler using the existing secure environment token (or

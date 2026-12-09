@@ -39,7 +39,8 @@ async function route(request: Request, env: Env): Promise<Response> {
     }
     if (url.pathname === '/api/config' && request.method === 'GET') {
       return json({ siteKey: env.TURNSTILE_SITE_KEY, local: localMode(env), maxBytes: MAX_BYTES,
-        uploadsEnabled: env.UPLOADS_ENABLED === 'true', abuseEmail: env.ABUSE_EMAIL });
+        uploadsEnabled: env.UPLOADS_ENABLED === 'true', abuseEmail: env.ABUSE_EMAIL,
+        supportUrl: env.SUPPORT_URL || '', feedbackEmail: env.FEEDBACK_EMAIL || '' });
     }
     if (url.pathname === '/api/uploads' && request.method === 'POST') return upload(request, env);
     const deletion = /^\/api\/files\/([A-Za-z0-9_-]+)\/delete$/.exec(url.pathname);
