@@ -17,8 +17,17 @@
   "observability": {
     "enabled": true,
     "head_sampling_rate": 0.1,
+    "redact_query_string": false,
     "logs": {
+      "enabled": true,
+      "head_sampling_rate": 0.1,
+      "persist": true,
       "invocation_logs": false
+    },
+    "traces": {
+      "enabled": true,
+      "persist": true,
+      "head_sampling_rate": 0.1
     }
   },
   "triggers": {
@@ -69,7 +78,8 @@
       "routes": [],
       "vars": {
         "APP_ORIGIN": "https://pdfshare-staging.empty-mouse-f437.workers.dev",
-        "PDF_ORIGIN": "https://pdfshare-files-staging.empty-mouse-f437.workers.dev",
+        "PDF_ORIGIN": "https://staging-files.filesharen.app",
+        "LEGACY_PDF_ORIGIN": "https://pdfshare-files-staging.empty-mouse-f437.workers.dev",
         "TURNSTILE_SITE_KEY": "0x4AAAAAAFuq97X78kO78k8z",
         "ABUSE_EMAIL": "",
         "SUPPORT_URL": "https://buymeacoffee.com/andrewbaughman",
@@ -108,7 +118,8 @@
       "vars": {
         "APP_ORIGIN": "https://filesharen.app",
         "LEGACY_APP_ORIGIN": "https://pdfshare.empty-mouse-f437.workers.dev",
-        "PDF_ORIGIN": "https://pdfshare-files.empty-mouse-f437.workers.dev",
+        "PDF_ORIGIN": "https://files.filesharen.app",
+        "LEGACY_PDF_ORIGIN": "https://pdfshare-files.empty-mouse-f437.workers.dev",
         "TURNSTILE_SITE_KEY": "0x4AAAAAAFuq-MGtFZd_k2Yu",
         "ABUSE_EMAIL": "",
         "SUPPORT_URL": "https://buymeacoffee.com/andrewbaughman",

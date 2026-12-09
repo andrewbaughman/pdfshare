@@ -1,12 +1,19 @@
-// workers.dev assigns one hostname per Worker. This small forwarding Worker
-// provides a separate file origin without requiring a purchased custom domain.
-// All storage, expiry checks, and range handling remain in the application.
+import { ID_PATTERN, PUBLIC_CODE_PATTERN } from './types';
+
+// The forwarding Worker owns both the current custom file hostname and the
+// former workers.dev hostname. Storage, expiry checks, and ranges stay in APP.
 export default {
   async fetch(request, env): Promise<Response> {
     const url = new URL(request.url);
-    if (url.origin !== env.PDF_ORIGIN || url.pathname === '/delete' || !/^(?:\/p\/[A-Za-z0-9_-]{22}|\/(?:[A-Za-z0-9_-]{4}|[A-Z0-9]{5}|[A-Za-z0-9_-]{6}|[A-Za-z0-9_-]{10}))$/.test(url.pathname)) {
+    const currentOrigin = new URL(env.PDF_ORIGIN).origin;
+    const legacyOrigin = env.LEGACY_PDF_ORIGIN && new URL(env.LEGACY_PDF_ORIGIN).origin;
+    const fileRoute = /^\/p\/([A-Za-z0-9_-]+)$/.exec(url.pathname);
+    const compactRoute = /^\/([A-Za-z0-9_-]+)$/.exec(url.pathname);
+    const currentFile = url.origin === currentOrigin && fileRoute && ID_PATTERN.test(fileRoute[1]);
+    const legacyFile = url.origin === legacyOrigin && ((fileRoute && ID_PATTERN.test(fileRoute[1])) || (compactRoute && PUBLIC_CODE_PATTERN.test(compactRoute[1])));
+    if (!currentFile && !legacyFile) {
       return new Response('Not found.', { status: 404, headers: { 'Cache-Control': 'no-store' } });
     }
     return env.APP.fetch(request);
   },
-} satisfies ExportedHandler<{ APP: Fetcher; PDF_ORIGIN: string }>;
+} satisfies ExportedHandler<{ APP: Fetcher; PDF_ORIGIN: string; LEGACY_PDF_ORIGIN?: string }>;

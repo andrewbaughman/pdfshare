@@ -18,6 +18,7 @@ async function route(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const appOrigin = new URL(env.APP_ORIGIN).origin;
   const fileOrigin = new URL(env.PDF_ORIGIN).origin;
+  const legacyFileOrigin = env.LEGACY_PDF_ORIGIN && new URL(env.LEGACY_PDF_ORIGIN).origin;
   if (env.LEGACY_APP_ORIGIN && url.origin === new URL(env.LEGACY_APP_ORIGIN).origin &&
       ['GET', 'HEAD'].includes(request.method) && ['/', '/delete', '/delete.html'].includes(url.pathname)) {
     return Response.redirect(new URL(url.pathname + url.search, appOrigin).href, 302);
@@ -26,17 +27,31 @@ async function route(request: Request, env: Env): Promise<Response> {
     throw new HttpError(503, 'The service is not configured.');
   }
   const fileRoute = /^\/p\/([A-Za-z0-9_-]+)$/.exec(url.pathname);
-  if (url.origin === fileOrigin && fileRoute && ID_PATTERN.test(fileRoute[1])) {
+  if ((url.origin === fileOrigin || url.origin === legacyFileOrigin) && fileRoute && ID_PATTERN.test(fileRoute[1])) {
     if (!['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD', 'Cache-Control': 'no-store' } });
     return deliver(request, env, fileRoute[1]);
   }
   const shortRoute = /^\/([A-Za-z0-9_-]+)$/.exec(url.pathname);
-  if (url.origin === fileOrigin && shortRoute && PUBLIC_CODE_PATTERN.test(shortRoute[1]) && !(localMode(env) && url.pathname === '/delete')) {
+  // Compact links were issued on the former workers.dev file host. Keep them
+  // alive until their normal deletion or expiry, but never issue new ones.
+  if (url.origin === legacyFileOrigin && shortRoute && PUBLIC_CODE_PATTERN.test(shortRoute[1])) {
     if (!['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD', 'Cache-Control': 'no-store' } });
     return deliver(request, env, shortRoute[1], true);
   }
   // The file hostname has no website fallback, APIs, cookies, or CORS headers.
   if (url.origin !== appOrigin || url.pathname.startsWith('/p/')) throw new HttpError(404, 'Not found.');
+  if (!url.search && shortRoute && (ID_PATTERN.test(shortRoute[1]) || /^[A-Z0-9]{5}$/.test(shortRoute[1]))) {
+    if (!['GET', 'HEAD'].includes(request.method)) {
+      return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD', 'Cache-Control': 'no-store' } });
+    }
+    const id = ID_PATTERN.test(shortRoute[1]) ? shortRoute[1] :
+      (await env.DB.prepare('SELECT id FROM files WHERE public_code = ?').bind(shortRoute[1]).first<{ id: string }>())?.id;
+    if (!id) throw new HttpError(404, 'File not found.');
+    return new Response(null, {
+      status: 302,
+      headers: { Location: `${fileOrigin}/p/${id}`, 'Cache-Control': 'no-store' },
+    });
+  }
   if (url.pathname.startsWith('/api/')) {
     if (request.method === 'POST' && request.headers.get('Origin') !== appOrigin) {
       throw new HttpError(403, 'Upload and deletion requests must come from this website.');

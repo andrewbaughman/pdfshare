@@ -4,12 +4,20 @@ import host from '../src/pdf-host';
 
 const origin = 'https://pdfshare-files.example.workers.dev';
 describe('File hostname forwarder', () => {
-  it('forwards compact file links', async () => {
+  it('forwards current file links', async () => {
     const fetch = vi.fn(async () => new Response('file'));
-    const request = new Request(`${origin}/AB123`);
+    const request = new Request(`${origin}/p/abcdefghijklmnopqrstuv`);
     const response = await host.fetch(request, { APP: { fetch } as unknown as Fetcher, PDF_ORIGIN: origin }, createExecutionContext());
     expect(fetch).toHaveBeenCalledWith(request);
     expect(response.status).toBe(200);
+  });
+  it('continues to forward compact and /p links from the legacy hostname', async () => {
+    const fetch = vi.fn(async () => new Response('file'));
+    const env = { APP: { fetch } as unknown as Fetcher, PDF_ORIGIN: 'https://files.example', LEGACY_PDF_ORIGIN: origin };
+    for (const path of ['/AB123', '/abcdefghij', '/p/abcdefghijklmnopqrstuv']) {
+      expect((await host.fetch(new Request(`${origin}${path}`), env, createExecutionContext())).status).toBe(200);
+    }
+    expect(fetch).toHaveBeenCalledTimes(3);
   });
   it('forwards file requests unchanged and preserves streaming response headers', async () => {
     const fetch = vi.fn(async (request: Request) => new Response('hello', { status: 206,
@@ -23,7 +31,7 @@ describe('File hostname forwarder', () => {
   });
   it('never exposes the app, APIs, or a different origin through the forwarder', async () => {
     const fetch = vi.fn();
-    for (const url of [origin, `${origin}/api/config`, `${origin}/delete`, `${origin}/p/short`, 'https://other.test/p/abcdefghijklmnopqrstuv']) {
+    for (const url of [origin, `${origin}/AB123`, `${origin}/api/config`, `${origin}/delete`, `${origin}/p/short`, 'https://other.test/p/abcdefghijklmnopqrstuv']) {
       const response = await host.fetch(new Request(url), { APP: { fetch } as unknown as Fetcher, PDF_ORIGIN: origin }, createExecutionContext());
       expect(response.status).toBe(404);
     }

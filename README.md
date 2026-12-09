@@ -5,9 +5,9 @@ then download a QR code. The link opens supported formats in the browser's own
 viewer and downloads other formats. Links expire **seven days after upload**.
 
 One TypeScript Worker serves the website, APIs, files, and hourly cleanup. A tiny
-forwarding Worker gives files a separate workers.dev hostname, without needing a
-custom domain. R2 holds private files; D1 holds metadata. There is no server to
-maintain, account system, frontend framework, ORM, or queue.
+forwarding Worker gives files a separate hostname. R2 holds private files; D1
+holds metadata. There is no server to maintain, account system, frontend
+framework, ORM, or queue.
 
 ## Local development
 
@@ -55,8 +55,8 @@ Staging and production infrastructure are provisioned in Cloudflare:
 
 | Environment | Website | File hostname |
 | --- | --- | --- |
-| Production | https://filesharen.app | https://pdfshare-files.empty-mouse-f437.workers.dev |
-| Staging | https://pdfshare-staging.empty-mouse-f437.workers.dev | https://pdfshare-files-staging.empty-mouse-f437.workers.dev |
+| Production | https://filesharen.app | https://files.filesharen.app (configured on production rollout) |
+| Staging | https://pdfshare-staging.empty-mouse-f437.workers.dev | https://staging-files.filesharen.app |
 
 **Current activation state: Workers Paid activated; uploads enabled.** The account
 has the $5/month Workers Paid subscription, plus any usage over its allowances.
@@ -124,17 +124,16 @@ handler so those links continue to work.
 Deploy commands update the main Worker first, then the file-host forwarding Worker
 from `wrangler.pdf.jsonc`. The forwarder has only a service binding to the main
 application; it owns no storage, secrets, or business logic. Both deployments share
-the account's Workers plan. The current account has no visible DNS zones, so the
-service uses Cloudflare-provided HTTPS hostnames and requires no purchased domain.
+the account's Workers plan.
 
-The former website hostname redirects homepage and deletion links to the current
-website. Existing file links continue to use the original file hostname.
-To move the file host to a custom domain later, configure website and file custom-domain routes
-on the main Worker, update APP_ORIGIN/PDF_ORIGIN, and update Turnstile's allowed
-hostname. One Worker can then serve both origins directly; the forwarding Workers
-can be retired. Keep R2 private and preserve existing resources and expiration
-metadata. Existing shared URLs need their original hostname maintained until all
-files issued there have expired.
+New uploads return `https://<website-origin>/<code>`, where `<code>` is a random
+five-character uppercase letter and digit code. The website accepts GET and HEAD
+for that path, resolves the internal ID, and redirects,
+without caching, to `https://<file-origin>/p/<id>`. Copy and QR controls use that
+website link. The legacy workers.dev file hostname remains bound to the forwarding
+Worker so existing `/p/<id>` and compact-code links retain their normal expiry and
+deletion behavior. Keep R2 private and preserve existing resources and expiration
+metadata.
 
 Do not configure Cache Everything, Cache API entries, Workers caching, HTML bot
 challenges, or Access login pages on the file origin. File delivery must invoke the
@@ -156,9 +155,10 @@ requests also count as Worker invocations in this configuration.
 - IDs have 128 random bits and private deletion tokens have 256. The Worker
   stores only token hashes. Anyone with a public link can open or download its
   file. Share links are marked noindex.
-- The file hostname serves short `/<code>` links and legacy `/p/<id>` links. Responses stream R2 bytes with
-  no-store, nosniff, HEAD, and single byte-range support. Multiple ranges receive
-  416. If-Range falls back to the full file.
+- The file hostname serves `/p/<id>` links. The former workers.dev hostname also
+  serves previously-issued compact-code and `/p/<id>` links. Responses stream R2
+  bytes with no-store, nosniff, HEAD, and single byte-range support. Multiple
+  ranges receive 416. If-Range falls back to the full file.
 - At expiry, GET/HEAD/range requests return 410 even before cleanup. A previously
   downloaded copy or already-open viewer cannot be revoked.
 - Private delete links keep the token in the URL fragment, not query strings.
@@ -196,9 +196,9 @@ requests also count as Worker invocations in this configuration.
 
 **Abuse:** The footer links to the configured abuse email. Use an existing mailbox;
 Cloudflare Email Routing can forward that address without hosting another service.
-Do not forward file contents into logs. Get the public ID from a legacy `/p/<id>` link,
-or look up the internal ID by `public_code` in D1 for a short link, and
-run this credentialed operator command:
+Do not forward file contents into logs. Get the public ID from the redirect or a
+legacy `/p/<id>` link. For a compact link, look up the internal ID by `public_code`
+in D1, then run this credentialed operator command:
 
 ```sh
 npm run remove -- production <public-id>
