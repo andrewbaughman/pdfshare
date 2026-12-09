@@ -55,7 +55,7 @@ Staging and production infrastructure are provisioned in Cloudflare:
 
 | Environment | Website | File hostname |
 | --- | --- | --- |
-| Production | https://pdfshare.empty-mouse-f437.workers.dev | https://pdfshare-files.empty-mouse-f437.workers.dev |
+| Production | https://filesharen.app | https://pdfshare-files.empty-mouse-f437.workers.dev |
 | Staging | https://pdfshare-staging.empty-mouse-f437.workers.dev | https://pdfshare-files-staging.empty-mouse-f437.workers.dev |
 
 **Current activation state: Workers Paid activated; uploads enabled.** The account
@@ -127,7 +127,9 @@ application; it owns no storage, secrets, or business logic. Both deployments sh
 the account's Workers plan. The current account has no visible DNS zones, so the
 service uses Cloudflare-provided HTTPS hostnames and requires no purchased domain.
 
-To move to a custom domain later, configure website and file custom-domain routes
+The former website hostname redirects homepage and deletion links to the current
+website. Existing file links continue to use the original file hostname.
+To move the file host to a custom domain later, configure website and file custom-domain routes
 on the main Worker, update APP_ORIGIN/PDF_ORIGIN, and update Turnstile's allowed
 hostname. One Worker can then serve both origins directly; the forwarding Workers
 can be retired. Keep R2 private and preserve existing resources and expiration
