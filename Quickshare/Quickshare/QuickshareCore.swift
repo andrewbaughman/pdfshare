@@ -1,0 +1,352 @@
+import Foundation
+import Observation
+import Security
+import SwiftUI
+import UniformTypeIdentifiers
+import WebKit
+import CoreImage.CIFilterBuiltins
+
+enum QuickshareConfig {
+    static let origin = URL(string: "https://filesharen.app")!
+    static let group = "group.com.andrewbaughman.Quickshare"
+    static let keychainGroup = Bundle.main.object(forInfoDictionaryKey: "QuickshareKeychainAccessGroup") as? String ?? ""
+    static let limit: Int64 = 25 * 1024 * 1024
+}
+
+struct StagedFile: Codable, Identifiable, Hashable {
+    let id: UUID
+    let name: String
+    let size: Int64
+    var url: URL { SharedStore.directory.appendingPathComponent(id.uuidString).appendingPathComponent("file") }
+}
+
+struct UploadResult: Codable, Identifiable, Hashable {
+    let id: UUID
+    let name: String
+    let url: URL
+    let deleteUrl: URL
+    let expiresAt: Date
+}
+
+enum SharedStore {
+    static var directory: URL {
+        guard let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: QuickshareConfig.group) else {
+            // A missing entitlement is surfaced by stage(), not silently stored in a private container.
+            return URL(fileURLWithPath: "/nonexistent-quickshare-container")
+        }
+        return group.appendingPathComponent("Uploads", isDirectory: true)
+    }
+
+    static func stage(_ source: URL, name: String) throws -> StagedFile {
+        guard FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: QuickshareConfig.group) != nil else {
+            throw Failure.message("Shared storage is unavailable. Check the App Group signing configuration.")
+        }
+        let sourceSize = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize
+        if let sourceSize, sourceSize == 0 || Int64(sourceSize) > QuickshareConfig.limit {
+            throw Failure.message("Choose a non-empty file no larger than 25 MiB.")
+        }
+        let id = UUID()
+        let folder = directory.appendingPathComponent(id.uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                                attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        do {
+            let destination = folder.appendingPathComponent("file")
+            try FileManager.default.copyItem(at: source, to: destination)
+            let attributes = try FileManager.default.attributesOfItem(atPath: destination.path)
+            let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
+            guard size > 0, size <= QuickshareConfig.limit else {
+                throw Failure.message("Choose a non-empty file no larger than 25 MiB.")
+            }
+            let item = StagedFile(id: id, name: name, size: size)
+            try JSONEncoder().encode(item).write(to: folder.appendingPathComponent("metadata.json"), options: .atomic)
+            var resource = URLResourceValues()
+            resource.isExcludedFromBackup = true
+            var mutableFolder = folder
+            try mutableFolder.setResourceValues(resource)
+            return item
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
+    }
+
+    static func pending() -> [StagedFile] {
+        let folders = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.creationDateKey])) ?? []
+        return folders.compactMap {
+            if let created = try? $0.resourceValues(forKeys: [.creationDateKey]).creationDate,
+               created < Date().addingTimeInterval(-7 * 24 * 60 * 60) {
+                try? FileManager.default.removeItem(at: $0)
+                return nil
+            }
+            guard let data = try? Data(contentsOf: $0.appendingPathComponent("metadata.json")),
+                  let file = try? JSONDecoder().decode(StagedFile.self, from: data),
+                  FileManager.default.fileExists(atPath: file.url.path) else { return nil }
+            return file
+        }
+    }
+
+    static func remove(_ file: StagedFile) {
+        try? FileManager.default.removeItem(at: directory.appendingPathComponent(file.id.uuidString))
+    }
+
+    static func save(_ result: UploadResult) throws {
+        let data = try JSONEncoder().encode(result)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "Quickshare.Uploads",
+            kSecAttrAccount as String: result.id.uuidString,
+            kSecAttrAccessGroup as String: QuickshareConfig.keychainGroup,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+            kSecValueData as String: data
+        ]
+        let status = SecItemAdd(query as CFDictionary, nil)
+        guard status == errSecSuccess else {
+            throw Failure.message("The links could not be saved securely (Keychain error \(status)). Copy both links before closing.")
+        }
+    }
+
+    static func results() -> [UploadResult] {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "Quickshare.Uploads",
+            kSecAttrAccessGroup as String: QuickshareConfig.keychainGroup,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll
+        ]
+        var value: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &value) == errSecSuccess else { return [] }
+        return ((value as? [Data]) ?? []).compactMap { try? JSONDecoder().decode(UploadResult.self, from: $0) }
+            .sorted { $0.expiresAt > $1.expiresAt }
+    }
+
+    static func remove(_ result: UploadResult) {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: "Quickshare.Uploads",
+                                    kSecAttrAccount as String: result.id.uuidString,
+                                    kSecAttrAccessGroup as String: QuickshareConfig.keychainGroup]
+        SecItemDelete(query as CFDictionary)
+    }
+}
+
+enum Failure: LocalizedError {
+    case message(String)
+    var errorDescription: String? { if case .message(let message) = self { return message }; return nil }
+}
+
+private struct ServerResult: Decodable {
+    let url: URL
+    let deleteUrl: URL
+    let expiresAt: String
+}
+
+@MainActor @Observable final class UploadModel {
+    var file: StagedFile
+    var result: UploadResult?
+    var error: String?
+    var isVerifying = false
+    var isUploading = false
+    var progress: Double = 0
+    private var task: Task<Void, Never>?
+
+    init(file: StagedFile) { self.file = file }
+
+    func upload(token: String) {
+        guard !isUploading else { return }
+        isVerifying = false
+        isUploading = true
+        error = nil
+        task = Task {
+            do {
+                var request = URLRequest(url: QuickshareConfig.origin.appendingPathComponent("api/uploads"))
+                request.httpMethod = "POST"
+                request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+                request.setValue(QuickshareConfig.origin.absoluteString, forHTTPHeaderField: "Origin")
+                request.setValue(token, forHTTPHeaderField: "X-Turnstile-Token")
+                let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()")
+                request.setValue(file.name.addingPercentEncoding(withAllowedCharacters: allowed), forHTTPHeaderField: "X-File-Name")
+                let delegate = UploadProgress { [self] fraction in
+                    Task { @MainActor in self.progress = fraction }
+                }
+                let (data, response) = try await URLSession.shared.upload(for: request, fromFile: file.url, delegate: delegate)
+                guard let http = response as? HTTPURLResponse else { throw Failure.message("Invalid response from the service.") }
+                guard http.statusCode == 201 else {
+                    let message = (try? JSONSerialization.jsonObject(with: data) as? [String: String])?["error"]
+                    throw Failure.message(message ?? "Upload failed (\(http.statusCode)).")
+                }
+                let decoded = try JSONDecoder().decode(ServerResult.self, from: data)
+                let formatter = ISO8601DateFormatter()
+                formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+                guard let date = formatter.date(from: decoded.expiresAt) ?? ISO8601DateFormatter().date(from: decoded.expiresAt),
+                      decoded.url.scheme == "https", decoded.deleteUrl.scheme == "https",
+                      decoded.deleteUrl.host == QuickshareConfig.origin.host, decoded.deleteUrl.fragment != nil else {
+                    throw Failure.message("The service returned invalid links. The upload may have succeeded.")
+                }
+                let result = UploadResult(id: file.id, name: file.name, url: decoded.url, deleteUrl: decoded.deleteUrl, expiresAt: date)
+                self.result = result
+                do {
+                    try SharedStore.save(result)
+                    SharedStore.remove(file)
+                } catch { self.error = error.localizedDescription }
+            } catch is CancellationError {
+                error = "Upload cancelled. If the server already saved the file, it will expire automatically."
+            } catch {
+                self.error = "\(error.localizedDescription) The server may have saved the file; retrying could create another link."
+            }
+            isUploading = false
+        }
+    }
+
+    func cancel() { task?.cancel() }
+}
+
+private final class UploadProgress: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    let update: @Sendable (Double) -> Void
+    init(update: @escaping @Sendable (Double) -> Void) { self.update = update }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
+                    totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        guard totalBytesExpectedToSend > 0 else { return }
+        update(Double(totalBytesSent) / Double(totalBytesExpectedToSend))
+    }
+}
+
+struct UploadView: View {
+    @State private var model: UploadModel
+    var done: (() -> Void)?
+
+    init(file: StagedFile, done: (() -> Void)? = nil) {
+        _model = State(initialValue: UploadModel(file: file))
+        self.done = done
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let result = model.result {
+                    ResultSections(result: result)
+                } else {
+                    Section("File") {
+                        Text(model.file.name)
+                        Text(ByteCountFormatter.string(fromByteCount: model.file.size, countStyle: .file))
+                            .foregroundStyle(.secondary)
+                    }
+                    Section {
+                        Text("Anyone with the public link can open or download this file. Links expire after seven days.")
+                        if model.isUploading {
+                            ProgressView(value: model.progress) { Text("Uploading…") }
+                            Button("Cancel upload", role: .cancel) { model.cancel() }
+                        } else {
+                            Button("Verify and upload") { model.isVerifying = true }
+                        }
+                    }
+                }
+                if let error = model.error {
+                    Section { Text(error).foregroundStyle(.red) }
+                }
+            }
+            .navigationTitle(model.result == nil ? "Share file" : "File ready")
+            .toolbar { if let done { ToolbarItem(placement: .confirmationAction) { Button("Done", action: done) } } }
+            .sheet(isPresented: $model.isVerifying) {
+                VerificationView { token in model.upload(token: token) }
+            }
+        }
+    }
+}
+
+struct ResultSections: View {
+    let result: UploadResult
+    @State private var showQR = false
+    var body: some View {
+        Section("Public link") {
+            Text(result.name)
+            Text(result.url.absoluteString).textSelection(.enabled)
+            Button("Copy public link") { UIPasteboard.general.url = result.url }
+            ShareLink(item: result.url)
+            Button("Show QR code") { showQR = true }
+            Text("Expires \(result.expiresAt.formatted(date: .abbreviated, time: .shortened))")
+        }
+        Section("Private deletion link") {
+            Text("Anyone with this link can delete the file. Save it somewhere safe.")
+            Text(result.deleteUrl.absoluteString).textSelection(.enabled)
+            Button("Copy private deletion link") {
+                UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: result.deleteUrl.absoluteString]],
+                                             options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(300)])
+            }
+            ShareLink("Share private deletion link", item: result.deleteUrl)
+        }
+        .sheet(isPresented: $showQR) {
+            VStack(spacing: 20) {
+                Text("Public link QR code").font(.headline)
+                if let image = qrImage(result.url.absoluteString) {
+                    Image(uiImage: image).interpolation(.none).resizable().scaledToFit().frame(maxWidth: 280)
+                        .accessibilityLabel("QR code for public link")
+                }
+                Button("Done") { showQR = false }
+            }.padding()
+        }
+    }
+
+    private func qrImage(_ value: String) -> UIImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(value.utf8)
+        guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 10, y: 10)),
+              let cg = CIContext().createCGImage(output, from: output.extent) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+}
+
+struct VerificationView: View {
+    @Environment(\.dismiss) private var dismiss
+    let complete: (String) -> Void
+    var body: some View {
+        NavigationStack {
+            VerificationWebView { token in
+                dismiss()
+                complete(token)
+            }
+            .navigationTitle("Verification")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        }
+    }
+}
+
+struct VerificationWebView: UIViewRepresentable {
+    let complete: (String) -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(complete: complete) }
+    func makeUIView(context: Context) -> WKWebView {
+        let controller = WKUserContentController()
+        controller.add(context.coordinator, name: "quickshareVerification")
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController = controller
+        let view = WKWebView(frame: .zero, configuration: configuration)
+        view.navigationDelegate = context.coordinator
+        view.load(URLRequest(url: QuickshareConfig.origin.appendingPathComponent("native-verification.html")))
+        return view
+    }
+    func updateUIView(_ view: WKWebView, context: Context) {}
+    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "quickshareVerification")
+    }
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+        let complete: (String) -> Void
+        init(complete: @escaping (String) -> Void) { self.complete = complete }
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.frameInfo.isMainFrame,
+                  message.frameInfo.securityOrigin.protocol == "https",
+                  message.frameInfo.securityOrigin.host == QuickshareConfig.origin.host,
+                  let token = message.body as? String, !token.isEmpty, token.count <= 2048 else { return }
+            complete(token)
+        }
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
+            if navigationAction.targetFrame?.isMainFrame != false {
+                decisionHandler(url.scheme == "https" && url.host == QuickshareConfig.origin.host ? .allow : .cancel)
+            } else {
+                let allowed = (url.scheme == "https" && (url.host == QuickshareConfig.origin.host || url.host == "challenges.cloudflare.com"))
+                    || (url.scheme == "about" && (url.absoluteString == "about:blank" || url.absoluteString == "about:srcdoc"))
+                decisionHandler(allowed ? .allow : .cancel)
+            }
+        }
+    }
+}

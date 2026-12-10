@@ -56,6 +56,17 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.restoreAllMocks(); });
 
+describe('native verification assets', () => {
+  it('serves the verification page and script from the app origin with website security headers', async () => {
+    for (const path of ['/native-verification.html', '/native-verification.js']) {
+      const response = await call(path);
+      expect(response.status).toBe(200);
+      expect(response.headers.get('Content-Security-Policy')).toContain("frame-src https://challenges.cloudflare.com");
+      expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    }
+  });
+});
+
 describe('anonymous upload and direct delivery', () => {
   it('redirects legacy website and deletion links to the new origin', async () => {
     const settings = { APP_ORIGIN: 'https://filesharen.app', PDF_ORIGIN: 'https://files.example', LEGACY_APP_ORIGIN: 'https://old.example', LOCAL_DEV: 'false' };
