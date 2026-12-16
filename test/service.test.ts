@@ -330,6 +330,24 @@ describe('expiration, deletion, and cleanup', () => {
     expect(await env.PDFS.head(`pdf/${id}`)).toBeNull();
   });
 
+  it('confirms object removal across failures, retries and purged history', async () => {
+    const { id, token } = await saved();
+    const remove = (value = token, bucket = env.PDFS) => call(`/api/files/${id}/delete`, {
+      method: 'POST', headers: { 'X-Confirm-Storage': '1' }, body: JSON.stringify({ token: value })
+    }, { PDFS: bucket });
+    expect((await remove('x'.repeat(43))).status).toBe(403);
+    const broken = { delete: async () => { throw new Error('down'); } } as unknown as R2Bucket;
+    const pending = await remove(token, broken);
+    expect(pending.status).toBe(202);
+    expect(await pending.json()).toMatchObject({ storage: 'pending' });
+    expect(await env.PDFS.head(`pdf/${id}`)).not.toBeNull();
+    expect(await (await remove()).json()).toMatchObject({ storage: 'removed' });
+    expect(await env.PDFS.head(`pdf/${id}`)).toBeNull();
+    expect(await (await remove()).json()).toMatchObject({ storage: 'removed' });
+    await env.DB.prepare('DELETE FROM files WHERE id = ?').bind(id).run();
+    expect(await (await remove()).json()).toMatchObject({ storage: 'removed' });
+  });
+
   it('marks inaccessible before failed deletion and retries storage cleanup', async () => {
     const { id, token, url } = await saved();
     const broken = { delete: async () => { throw new Error('down'); } } as unknown as R2Bucket;

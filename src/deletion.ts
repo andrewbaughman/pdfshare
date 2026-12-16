@@ -12,7 +12,12 @@ export async function deleteFile(request: Request, env: Env, id: string): Promis
     if (error instanceof HttpError) throw error;
     throw new HttpError(400, 'A valid deletion token is required.');
   }
+  const confirmStorage = request.headers.get('X-Confirm-Storage') === '1';
+  // Cleanup clears the token hash and eventually purges the row after object removal.
   const row = await env.DB.prepare('SELECT * FROM files WHERE id = ?').bind(id).first<FileRow>();
+  if (confirmStorage && (!row || row.object_deleted_at != null)) {
+    return json({ deleted: true, storage: 'removed' });
+  }
   if (!row || !row.delete_hash || await hashToken(token) !== row.delete_hash) {
     throw new HttpError(403, 'This deletion link is invalid or no longer available.');
   }
@@ -20,6 +25,10 @@ export async function deleteFile(request: Request, env: Env, id: string): Promis
   await env.DB.prepare("UPDATE files SET status = 'deleted', deleted_at = COALESCE(deleted_at, ?) WHERE id = ?")
     .bind(now, id).run();
   try { if (row.object_key) await removeObject(env, id, row.object_key, now); }
-  catch { console.error('early_delete_storage_retry_needed'); }
+  catch {
+    console.error('early_delete_storage_retry_needed');
+    if (confirmStorage) return json({ deleted: true, storage: 'pending' }, 202);
+  }
+  if (confirmStorage) return json({ deleted: true, storage: 'removed' });
   return json({ deleted: true });
 }
