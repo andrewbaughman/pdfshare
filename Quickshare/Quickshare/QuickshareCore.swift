@@ -207,17 +207,38 @@ private struct ServerResult: Decodable {
     var file: StagedFile
     var result: UploadResult?
     var error: String?
-    var isVerifying = false
+    private var verificationToken: String?
+    private(set) var verifiedAt: Date?
+    private(set) var verificationID = UUID()
     var isUploading = false
     var progress: Double = 0
     private var task: Task<Void, Never>?
 
     init(file: StagedFile) { self.file = file }
 
-    func upload(token: String) {
-        guard !isUploading else { return }
-        isVerifying = false
+    func verified(_ token: String, for id: UUID) {
+        guard id == verificationID, !isUploading, result == nil, verifiedAt == nil else { return }
+        verificationToken = token
+        verifiedAt = Date()
+    }
+
+    func restartVerification() {
+        verificationID = UUID()
+        verificationToken = nil
+        verifiedAt = nil
+    }
+
+    func upload() {
+        guard !isUploading, result == nil else { return }
+        // Allow a minute for the upload before the five-minute token expires.
+        guard let token = verificationToken, let verifiedAt,
+              (0..<240).contains(Date().timeIntervalSince(verifiedAt)) else {
+            restartVerification()
+            return
+        }
         isUploading = true
+        restartVerification()
+        progress = 0
         error = nil
         task = Task {
             do {
@@ -289,6 +310,11 @@ struct UploadView: View {
                 if wasDeleted {
                     Section { Text("File deleted.") }
                 } else if let result = model.result {
+                    Section {
+                        Label("Upload successful", systemImage: "checkmark.circle.fill")
+                            .font(.headline)
+                            .foregroundStyle(.green)
+                    }
                     ResultSections(result: result) { wasDeleted = true }
                 } else {
                     Section("File") {
@@ -303,7 +329,27 @@ struct UploadView: View {
                             ProgressView(value: model.progress) { Text("Uploading…") }
                             Button("Cancel upload", role: .cancel) { model.cancel() }
                         } else {
-                            Button("Verify and upload") { model.isVerifying = true }
+                            if let verifiedAt = model.verifiedAt {
+                                Label("Verified", systemImage: "checkmark.shield")
+                                    .foregroundStyle(.secondary)
+                                    .task(id: verifiedAt) {
+                                        let remaining = max(0, 240 + verifiedAt.timeIntervalSinceNow)
+                                        do { try await Task.sleep(for: .seconds(remaining)) }
+                                        catch { return }
+                                        if model.verifiedAt == verifiedAt { model.restartVerification() }
+                                    }
+                            } else {
+                                let attempt = model.verificationID
+                                VerificationWebView { token in
+                                    model.verified(token, for: attempt)
+                                }
+                                .id(attempt)
+                                .frame(height: 320)
+                                .listRowInsets(EdgeInsets())
+                                Button("Retry verification") { model.restartVerification() }
+                            }
+                            Button("Upload File") { model.upload() }
+                                .disabled(model.verifiedAt == nil)
                         }
                     }
                 }
@@ -313,8 +359,8 @@ struct UploadView: View {
             }
             .navigationTitle(model.result == nil ? "Share file" : "File ready")
             .toolbar { if let done { ToolbarItem(placement: .confirmationAction) { Button("Done", action: done) } } }
-            .sheet(isPresented: $model.isVerifying) {
-                VerificationView { token in model.upload(token: token) }
+            .sensoryFeedback(.success, trigger: model.result?.id) { previous, current in
+                previous == nil && current != nil
             }
         }
     }
@@ -462,22 +508,6 @@ private struct QRCodeView: View {
         guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 10, y: 10)),
               let cg = CIContext().createCGImage(output, from: output.extent) else { return nil }
         return UIImage(cgImage: cg)
-    }
-}
-
-struct VerificationView: View {
-    @Environment(\.dismiss) private var dismiss
-    let complete: (String) -> Void
-    var body: some View {
-        NavigationStack {
-            VerificationWebView { token in
-                dismiss()
-                complete(token)
-            }
-            .navigationTitle("Verification")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
-        }
     }
 }
 
