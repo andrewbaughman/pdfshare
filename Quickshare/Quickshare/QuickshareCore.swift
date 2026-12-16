@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import Security
 import SwiftUI
+import QuickLook
 import UniformTypeIdentifiers
 import WebKit
 import CoreImage.CIFilterBuiltins
@@ -211,6 +212,7 @@ private final class UploadProgress: NSObject, URLSessionTaskDelegate, @unchecked
 
 struct UploadView: View {
     @State private var model: UploadModel
+    @State private var wasDeleted = false
     var done: (() -> Void)?
 
     init(file: StagedFile, done: (() -> Void)? = nil) {
@@ -221,8 +223,10 @@ struct UploadView: View {
     var body: some View {
         NavigationStack {
             Form {
-                if let result = model.result {
-                    ResultSections(result: result)
+                if wasDeleted {
+                    Section { Text("File deleted.") }
+                } else if let result = model.result {
+                    ResultSections(result: result) { wasDeleted = true }
                 } else {
                     Section("File") {
                         Text(model.file.name)
@@ -254,40 +258,149 @@ struct UploadView: View {
 
 struct ResultSections: View {
     let result: UploadResult
+    var onDeleted: (() -> Void)? = nil
     @State private var showQR = false
+    @State private var confirmDelete = false
+    @State private var isDeleting = false
+    @State private var isLoadingPreview = false
+    @State private var previewURL: URL?
+    @State private var error: String?
+
     var body: some View {
-        Section("Public link") {
-            Text(result.name)
-            Text(result.url.absoluteString).textSelection(.enabled)
-            Button("Copy public link") { UIPasteboard.general.url = result.url }
+        Section("File link") {
+            LinkCopyRow(url: result.url, label: "Copy file link", isPrivate: false)
             ShareLink(item: result.url)
-            Button("Show QR code") { showQR = true }
+            Button("Show QR code", systemImage: "qrcode") { showQR = true }
+                .sheet(isPresented: $showQR) {
+                    QRCodeView(url: result.url)
+                }
+            Button {
+                Task { await loadPreview() }
+            } label: {
+                if isLoadingPreview {
+                    ProgressView("Loading preview…")
+                } else {
+                    Label("Preview file", systemImage: "doc.text.magnifyingglass")
+                }
+            }
+            .disabled(isLoadingPreview)
+            .quickLookPreview($previewURL)
+            .onChange(of: previewURL) { oldURL, newURL in
+                if newURL == nil, let oldURL {
+                    try? FileManager.default.removeItem(at: oldURL.deletingLastPathComponent())
+                }
+            }
             Text("Expires \(result.expiresAt.formatted(date: .abbreviated, time: .shortened))")
         }
-        Section("Private deletion link") {
-            Text("Anyone with this link can delete the file. Save it somewhere safe.")
-            Text(result.deleteUrl.absoluteString).textSelection(.enabled)
-            Button("Copy private deletion link") {
-                UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: result.deleteUrl.absoluteString]],
-                                             options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(300)])
-            }
-            ShareLink("Share private deletion link", item: result.deleteUrl)
-        }
-        .sheet(isPresented: $showQR) {
-            VStack(spacing: 20) {
-                Text("Public link QR code").font(.headline)
-                if let image = qrImage(result.url.absoluteString) {
-                    Image(uiImage: image).interpolation(.none).resizable().scaledToFit().frame(maxWidth: 280)
-                        .accessibilityLabel("QR code for public link")
+        Section("Deletion link") {
+            LinkCopyRow(url: result.deleteUrl, label: "Copy deletion link", isPrivate: true)
+            ShareLink("Share deletion link", item: result.deleteUrl)
+            Button("Delete file", role: .destructive) { confirmDelete = true }
+                .disabled(isDeleting)
+                .confirmationDialog("Delete this file?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                    Button("Delete file", role: .destructive) { Task { await deleteFile() } }
+                } message: {
+                    Text("The file link will stop working.")
                 }
-                Button("Done") { showQR = false }
-            }.padding()
+                .alert("Unable to complete action", isPresented: Binding(
+                    get: { error != nil }, set: { if !$0 { error = nil } }
+                )) {
+                    Button("OK") { error = nil }
+                } message: { Text(error ?? "") }
         }
     }
 
-    private func qrImage(_ value: String) -> UIImage? {
+    private func loadPreview() async {
+        isLoadingPreview = true
+        defer { isLoadingPreview = false }
+        do {
+            let (temporaryURL, response) = try await URLSession.shared.download(from: result.url)
+            guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {
+                throw Failure.message("The file is unavailable or the link has expired.")
+            }
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let name = (result.name as NSString).lastPathComponent
+            let destination = directory.appendingPathComponent(name.isEmpty ? "file" : name)
+            try FileManager.default.moveItem(at: temporaryURL, to: destination)
+            previewURL = destination
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func deleteFile() async {
+        isDeleting = true
+        defer { isDeleting = false }
+        do {
+            let parts = (result.deleteUrl.fragment ?? "").split(separator: ".", omittingEmptySubsequences: false)
+            let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
+            guard parts.count == 2, parts[0].count == 22, parts[1].count == 43,
+                  parts.allSatisfy({ !$0.unicodeScalars.contains(where: { !allowed.contains($0) }) }) else {
+                throw Failure.message("The deletion link is invalid.")
+            }
+            var request = URLRequest(url: QuickshareConfig.origin.appendingPathComponent("api/files/\(parts[0])/delete"))
+            request.httpMethod = "POST"
+            request.setValue(QuickshareConfig.origin.absoluteString, forHTTPHeaderField: "Origin")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: ["token": String(parts[1])])
+            let (_, response) = try await URLSession.shared.data(for: request)
+            guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {
+                throw Failure.message("The file could not be deleted. Please try again.")
+            }
+            SharedStore.remove(result)
+            onDeleted?()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+private struct LinkCopyRow: View {
+    let url: URL
+    let label: LocalizedStringKey
+    let isPrivate: Bool
+
+    var body: some View {
+        HStack(alignment: .center) {
+            Text(url.absoluteString).textSelection(.enabled)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                if isPrivate {
+                    UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: url.absoluteString]],
+                        options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(300)])
+                } else {
+                    UIPasteboard.general.url = url
+                }
+            } label: {
+                Image(systemName: "doc.on.doc")
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(label)
+        }
+    }
+}
+
+private struct QRCodeView: View {
+    let url: URL
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 20) {
+            Text("File link QR code").font(.headline)
+            if let image = qrImage {
+                Image(uiImage: image).interpolation(.none).resizable().scaledToFit().frame(maxWidth: 280)
+                    .accessibilityLabel("QR code for file link")
+            }
+            Button("Done") { dismiss() }
+        }.padding()
+    }
+
+    private var qrImage: UIImage? {
         let filter = CIFilter.qrCodeGenerator()
-        filter.message = Data(value.utf8)
+        filter.message = Data(url.absoluteString.utf8)
         guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 10, y: 10)),
               let cg = CIContext().createCGImage(output, from: output.extent) else { return nil }
         return UIImage(cgImage: cg)

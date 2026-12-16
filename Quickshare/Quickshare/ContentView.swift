@@ -1,6 +1,23 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+private struct SavedResultView: View {
+    let result: UploadResult
+    let onDeleted: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        Form {
+            ResultSections(result: result) {
+                dismiss()
+                onDeleted()
+            }
+        }
+        .navigationTitle(result.name)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 struct ContentView: View {
     @State private var choosingFile = false
     @State private var selectedFile: StagedFile?
@@ -40,7 +57,7 @@ struct ContentView: View {
                     Section("Saved links") {
                         ForEach(results) { result in
                             NavigationLink(result.name) {
-                                Form { ResultSections(result: result) }.navigationTitle("Saved links")
+                                SavedResultView(result: result, onDeleted: reload)
                             }
                         }
                         .onDelete { offsets in
@@ -79,7 +96,9 @@ struct ContentView: View {
     }
 
     private func reload() {
-        pending = SharedStore.pending()
-        results = SharedStore.results()
+        let updatedPending = SharedStore.pending()
+        let updatedResults = SharedStore.results()
+        if pending != updatedPending { pending = updatedPending }
+        if results != updatedResults { results = updatedResults }
     }
 }
