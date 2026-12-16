@@ -27,6 +27,19 @@ struct UploadResult: Codable, Identifiable, Hashable {
     let url: URL
     let deleteUrl: URL
     let expiresAt: Date
+    // A distinct key excludes sizes previously inferred from the staged file.
+    var serverSize: Int64? = nil
+
+    func fetchSize() async -> Int64? {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.httpMethod = "HEAD"
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        guard let (_, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse, http.statusCode == 200,
+              let length = http.value(forHTTPHeaderField: "Content-Length"),
+              let bytes = Int64(length), bytes > 0 else { return nil }
+        return bytes
+    }
 }
 
 enum SharedStore {
@@ -86,8 +99,8 @@ enum SharedStore {
         }
     }
 
-    static func remove(_ file: StagedFile) {
-        try? FileManager.default.removeItem(at: directory.appendingPathComponent(file.id.uuidString))
+    static func remove(_ file: StagedFile) throws {
+        try FileManager.default.removeItem(at: directory.appendingPathComponent(file.id.uuidString))
     }
 
     static func save(_ result: UploadResult) throws {
@@ -120,12 +133,62 @@ enum SharedStore {
             .sorted { $0.expiresAt > $1.expiresAt }
     }
 
-    static func remove(_ result: UploadResult) {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+    private static func resultQuery(_ result: UploadResult) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
                                     kSecAttrService as String: "Quickshare.Uploads",
                                     kSecAttrAccount as String: result.id.uuidString,
                                     kSecAttrAccessGroup as String: QuickshareConfig.keychainGroup]
-        SecItemDelete(query as CFDictionary)
+    }
+
+    static func cacheServerSize(_ result: UploadResult) {
+        guard let data = try? JSONEncoder().encode(result) else { return }
+        // Update only, so a late metadata response cannot recreate a deleted link.
+        SecItemUpdate(resultQuery(result) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+    }
+
+    static func remove(_ result: UploadResult) throws {
+        let status = SecItemDelete(resultQuery(result) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw Failure.message("Storage was cleared, but history could not be updated. Retry deletion.")
+        }
+    }
+}
+
+enum FileDeletion {
+    private struct Receipt: Decodable {
+        let storage: String
+    }
+
+    static func delete(_ result: UploadResult) async throws {
+        let parts = (result.deleteUrl.fragment ?? "").split(separator: ".", omittingEmptySubsequences: false)
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
+        guard parts.count == 2, parts[0].count == 22, parts[1].count == 43,
+              parts.allSatisfy({ !$0.unicodeScalars.contains(where: { !allowed.contains($0) }) }) else {
+            throw Failure.message("The deletion link is invalid.")
+        }
+        var request = URLRequest(url: QuickshareConfig.origin.appendingPathComponent("api/files/\(parts[0])/delete"))
+        request.httpMethod = "POST"
+        request.setValue(QuickshareConfig.origin.absoluteString, forHTTPHeaderField: "Origin")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["token": String(parts[1])])
+        request.setValue("1", forHTTPHeaderField: "X-Confirm-Storage")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw Failure.message("The service returned an invalid deletion response.")
+        }
+        switch http.statusCode {
+        case 200:
+            guard (try? JSONDecoder().decode(Receipt.self, from: data))?.storage == "removed" else {
+                throw Failure.message("The server accepted deletion but did not confirm storage removal. The history entry was kept.")
+            }
+        case 202:
+            throw Failure.message("The link is disabled. Storage cleanup is still pending. Retry later to clear history.")
+        case 403:
+            throw Failure.message("The server rejected the deletion link. It may be invalid or the file may already be gone.")
+        default:
+            throw Failure.message("The service could not complete deletion (HTTP \(http.statusCode)). Retry later.")
+        }
+        try SharedStore.remove(result)
     }
 }
 
@@ -186,7 +249,7 @@ private struct ServerResult: Decodable {
                 self.result = result
                 do {
                     try SharedStore.save(result)
-                    SharedStore.remove(file)
+                    try SharedStore.remove(file)
                 } catch { self.error = error.localizedDescription }
             } catch is CancellationError {
                 error = "Upload cancelled. If the server already saved the file, it will expire automatically."
@@ -234,7 +297,8 @@ struct UploadView: View {
                             .foregroundStyle(.secondary)
                     }
                     Section {
-                        Text("Anyone with the public link can open or download this file. Links expire after seven days.")
+                        Text("Files can be up to 25 MiB. Anyone with the public link can open or download this file for 7 days.")
+                            .fixedSize(horizontal: false, vertical: true)
                         if model.isUploading {
                             ProgressView(value: model.progress) { Text("Uploading…") }
                             Button("Cancel upload", role: .cancel) { model.cancel() }
@@ -295,12 +359,20 @@ struct ResultSections: View {
         Section("Deletion link") {
             LinkCopyRow(url: result.deleteUrl, label: "Copy deletion link", isPrivate: true)
             ShareLink("Share deletion link", item: result.deleteUrl)
-            Button("Delete file", role: .destructive) { confirmDelete = true }
+            Button(role: .destructive) {
+                confirmDelete = true
+            } label: {
+                if isDeleting {
+                    ProgressView("Deleting…")
+                } else {
+                    Text("Delete file")
+                }
+            }
                 .disabled(isDeleting)
                 .confirmationDialog("Delete this file?", isPresented: $confirmDelete, titleVisibility: .visible) {
                     Button("Delete file", role: .destructive) { Task { await deleteFile() } }
                 } message: {
-                    Text("The file link will stop working.")
+                    Text("This removes the file from storage and history. The link will stop working.")
                 }
                 .alert("Unable to complete action", isPresented: Binding(
                     get: { error != nil }, set: { if !$0 { error = nil } }
@@ -330,25 +402,11 @@ struct ResultSections: View {
     }
 
     private func deleteFile() async {
+        guard !isDeleting else { return }
         isDeleting = true
         defer { isDeleting = false }
         do {
-            let parts = (result.deleteUrl.fragment ?? "").split(separator: ".", omittingEmptySubsequences: false)
-            let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
-            guard parts.count == 2, parts[0].count == 22, parts[1].count == 43,
-                  parts.allSatisfy({ !$0.unicodeScalars.contains(where: { !allowed.contains($0) }) }) else {
-                throw Failure.message("The deletion link is invalid.")
-            }
-            var request = URLRequest(url: QuickshareConfig.origin.appendingPathComponent("api/files/\(parts[0])/delete"))
-            request.httpMethod = "POST"
-            request.setValue(QuickshareConfig.origin.absoluteString, forHTTPHeaderField: "Origin")
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONSerialization.data(withJSONObject: ["token": String(parts[1])])
-            let (_, response) = try await URLSession.shared.data(for: request)
-            guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {
-                throw Failure.message("The file could not be deleted. Please try again.")
-            }
-            SharedStore.remove(result)
+            try await FileDeletion.delete(result)
             onDeleted?()
         } catch {
             self.error = error.localizedDescription
