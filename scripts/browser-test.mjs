@@ -101,7 +101,10 @@ try {
   assert.equal(await page.title(), 'Quickshare — Share a file');
   await page.locator('#copy-link').click();
   await page.waitForFunction(() => document.getElementById('copy-link').textContent === 'Copied!');
-  await page.locator('details summary').click();
+  assert.equal(await page.locator('#open-file').getAttribute('href'), url);
+  assert.equal(await page.locator('#remember-share').isChecked(), false);
+  await page.locator('#remember-share').check();
+  assert.equal(await page.locator('#recent-list a').getAttribute('href'), url);
   await page.locator('#copy-delete').click();
   await page.waitForFunction(() => document.getElementById('copy-delete').textContent === 'Copied!');
   await page.waitForFunction(() => document.getElementById('download-qr').hasAttribute('href'));
@@ -133,6 +136,13 @@ try {
   await page.locator('#delete-button').click();
   await page.waitForFunction(() => document.getElementById('delete-button').textContent === 'File deleted');
   assert.equal((await fetch(url)).status, 410);
+  const unavailable = await fetch(url, { headers: { Accept: 'text/html' } });
+  assert.equal(unavailable.status, 410);
+  assert.match(await unavailable.text(), /Ask the sender for a new link/);
+  await page.goto(origin);
+  assert.equal(await page.locator('#recent-list a').getAttribute('href'), url);
+  await page.locator('#clear-recent').click();
+  assert.equal(await page.locator('#recent-shares').isHidden(), true);
   const cron = await fetch(`${origin}/__scheduled?cron=0+*+*+*+*`);
   assert.equal(cron.status, 200);
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7v8AAAAASUVORK5CYII=', 'base64');

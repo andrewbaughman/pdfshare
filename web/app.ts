@@ -2,6 +2,7 @@ import QRCode from 'qrcode';
 
 type Config = { siteKey: string; local: boolean; maxBytes: number; uploadsEnabled: boolean; abuseEmail: string; supportUrl: string; feedbackEmail: string };
 type UploadResult = { url: string; deleteUrl: string; expiresAt: string };
+type RecentShare = { url: string; expiresAt: string };
 interface Turnstile {
   render(container: HTMLElement, options: Record<string, unknown>): string;
   reset(id: string): void;
@@ -47,6 +48,41 @@ async function deletionPage(): Promise<void> {
 }
 
 async function uploadPage(): Promise<void> {
+  const storageKey = 'quickshare-recent-v1';
+  let current: RecentShare | undefined;
+  const readRecent = (): RecentShare[] => {
+    try {
+      const data: unknown = JSON.parse(localStorage.getItem(storageKey) || '[]');
+      return Array.isArray(data) ? data.filter((item): item is RecentShare => {
+        if (!item || typeof item.url !== 'string' || typeof item.expiresAt !== 'string' || Date.parse(item.expiresAt) <= Date.now() || !Number.isFinite(Date.parse(item.expiresAt))) return false;
+        try { return new URL(item.url).origin === location.origin; } catch { return false; }
+      }) : [];
+    } catch { return []; }
+  };
+  const renderRecent = (items: RecentShare[]) => {
+    const list = el('recent-list'); list.replaceChildren();
+    el('recent-shares').hidden = items.length === 0;
+    for (const item of items) {
+      const li = document.createElement('li');
+      const link = document.createElement('a'); link.href = item.url; link.textContent = item.url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+      const expiry = document.createElement('span'); expiry.textContent = `Expires ${new Date(item.expiresAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`;
+      const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'secondary'; remove.textContent = 'Remove'; remove.setAttribute('aria-label', `Remove ${item.url} from recent shares`);
+      remove.addEventListener('click', () => { saveRecent(readRecent().filter(entry => entry.url !== item.url)); if (current?.url === item.url) el<HTMLInputElement>('remember-share').checked = false; });
+      li.append(link, expiry, remove); list.append(li);
+    }
+  };
+  const saveRecent = (items: RecentShare[]) => {
+    try { if (items.length) localStorage.setItem(storageKey, JSON.stringify(items)); else localStorage.removeItem(storageKey); renderRecent(items); }
+    catch { message('Recent shares could not be saved in this browser.', true); el<HTMLInputElement>('remember-share').checked = false; }
+  };
+  saveRecent(readRecent());
+  el('clear-recent').addEventListener('click', () => { saveRecent([]); el<HTMLInputElement>('remember-share').checked = false; });
+  el<HTMLInputElement>('remember-share').addEventListener('change', (event) => {
+    if (!current) return;
+    const items = readRecent().filter(item => item.url !== current!.url);
+    if ((event.target as HTMLInputElement).checked) items.unshift(current);
+    saveRecent(items);
+  });
   let config: Config;
   try {
     const response = await fetch('/api/config');
@@ -150,6 +186,9 @@ async function uploadPage(): Promise<void> {
         const result = JSON.parse(xhr.responseText) as UploadResult & { error?: string };
         if (xhr.status !== 201) throw new Error(result.error || 'Upload failed. Please try again.');
         el<HTMLInputElement>('share-url').value = result.url;
+        current = { url: result.url, expiresAt: result.expiresAt };
+        el<HTMLAnchorElement>('open-file').href = result.url;
+        el<HTMLButtonElement>('share-file').hidden = typeof navigator.share !== 'function';
         el<HTMLInputElement>('delete-url').value = result.deleteUrl;
         const expires = el<HTMLTimeElement>('expires');
         expires.dateTime = result.expiresAt;
@@ -170,6 +209,7 @@ async function uploadPage(): Promise<void> {
   const copyDelete = el<HTMLButtonElement>('copy-delete');
   copyLink.addEventListener('click', () => void copy(el<HTMLInputElement>('share-url').value, copyLink));
   copyDelete.addEventListener('click', () => void copy(el<HTMLInputElement>('delete-url').value, copyDelete));
+  el('share-file').addEventListener('click', () => { if (current) void navigator.share({ url: current.url }).catch((error: unknown) => { if (!(error instanceof DOMException && error.name === 'AbortError')) message('Unable to share. Copy the link instead.', true); }); });
   el('another').addEventListener('click', () => location.reload());
 }
 void (location.pathname === '/delete' || location.pathname === '/delete.html' ? deletionPage() : uploadPage());

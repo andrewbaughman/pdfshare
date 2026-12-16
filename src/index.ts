@@ -79,7 +79,21 @@ export default {
     let response: Response;
     try { response = await route(request, env); }
     catch (error) {
-      if (error instanceof HttpError) response = json({ error: error.message }, error.status);
+      const url = new URL(request.url);
+      const fileOrigin = new URL(env.PDF_ORIGIN).origin;
+      const legacyOrigin = env.LEGACY_PDF_ORIGIN && new URL(env.LEGACY_PDF_ORIGIN).origin;
+      const appOrigin = new URL(env.APP_ORIGIN).origin;
+      const filePath = /^\/p\/[A-Za-z0-9_-]{22}$/.test(url.pathname);
+      const legacyCode = /^\/[A-Za-z0-9_-]+$/.test(url.pathname) && PUBLIC_CODE_PATTERN.test(url.pathname.slice(1));
+      const appCode = /^\/(?:[A-Z0-9]{5}|[A-Za-z0-9_-]{22})$/.test(url.pathname) && !url.search;
+      const isShare = ((url.origin === fileOrigin || url.origin === legacyOrigin) && filePath) ||
+        (url.origin === legacyOrigin && legacyCode) || (url.origin === appOrigin && appCode);
+      if (error instanceof HttpError && (error.status === 404 || error.status === 410) && isShare && request.method === 'GET' && request.headers.get('Accept')?.includes('text/html')) {
+        const home = appOrigin.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+        const detail = error.status === 410 ? 'This file has expired or been deleted.' : 'This file could not be found.';
+        response = new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>File unavailable — Quickshare</title><style>body{font:16px/1.6 system-ui,sans-serif;background:#f5f6f0;color:#182d25;margin:0;padding:8vh 24px}main{max-width:520px;margin:auto;background:white;border:1px solid #e1e4d9;border-radius:20px;padding:32px}a{color:#24634c}h1{line-height:1.1}</style></head><body><main><p>Quickshare</p><h1>File unavailable</h1><p>${detail}</p><p>Ask the sender for a new link.</p><a href="${home}/">Go to Quickshare</a></main></body></html>`, { status: error.status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'", 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex, nofollow, noarchive' } });
+      }
+      else if (error instanceof HttpError) response = json({ error: error.message }, error.status);
       else {
         console.error('request_failed'); // Do not log URLs, tokens, filenames, or file contents.
         response = json({ error: 'The service is temporarily unavailable. Please try again.' }, 503);

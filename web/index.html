@@ -26,7 +26,7 @@
             <button class="primary" id="upload-button" type="submit" aria-describedby="upload-hint" disabled>Create sharing link <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg></button>
             <p id="upload-hint" class="upload-hint" role="status">Choose a file to get started.</p>
             <div id="turnstile" hidden></div>
-            <div class="progress-wrap" id="progress-wrap" hidden><progress id="progress" max="100" value="0"></progress><p id="progress-label" role="status">Uploading…</p></div>
+            <div class="progress-wrap" id="progress-wrap" hidden><progress id="progress" max="100" value="0" aria-label="Upload progress"></progress><p id="progress-label" role="status">Uploading…</p></div>
           </form>
           <p class="privacy"><strong>Do not upload confidential files.</strong><br>Anyone who finds the link can open or download your file.</p>
         </div>
@@ -35,13 +35,16 @@
           <p class="muted">Supported files open in the browser. Other files download.</p>
           <label class="field-label" for="share-url">Public link</label>
           <div class="copy-row"><input id="share-url" readonly><button id="copy-link" class="secondary" type="button">Copy link</button></div>
+          <div class="share-actions"><a id="open-file" class="secondary" target="_blank" rel="noopener noreferrer">Open file</a><button id="share-file" class="secondary" type="button" hidden>Share</button></div>
           <div class="qr-row"><canvas id="qr" aria-label="QR code for your public file link" role="img"></canvas><div><strong>Share it in the real world.</strong><p class="muted">Put the QR code on a screen,<br>a sign, or a printed page.</p><a id="download-qr" class="text-link" download="quickshare-qr.png">Download QR code ↓</a></div></div>
-          <p class="expiry">Available until <time id="expires"></time></p>
-          <details><summary>Need to delete it sooner?</summary><p>Save this private deletion link now. It won’t be shown again. Anyone with it can remove your file.</p><label class="sr-only" for="delete-url">Private deletion link</label><input id="delete-url" readonly><button id="copy-delete" class="secondary" type="button">Copy private link</button></details>
+          <p class="expiry">Expires in 7 days · <time id="expires"></time></p>
+          <div class="delete-link"><strong>Save your private deletion link</strong><p>Save this link now; it won’t be shown again. Anyone with it can delete your file.</p><label class="sr-only" for="delete-url">Private deletion link</label><input id="delete-url" readonly><button id="copy-delete" class="secondary" type="button">Copy private link</button></div>
+          <label class="remember"><input id="remember-share" type="checkbox"> Save this public link in recent shares on this browser</label>
           <button id="another" class="primary" type="button">Share another file <span aria-hidden="true">+</span></button>
         </div>
         <p id="message" role="status" aria-live="polite"></p>
       </section>
+      <section id="recent-shares" class="card recent-shares" hidden aria-labelledby="recent-title"><h2 id="recent-title">Recent shares</h2><p class="muted">Saved only in this browser. Clearing browser data removes these links.</p><ul id="recent-list"></ul><button id="clear-recent" class="secondary" type="button">Clear recent shares</button></section>
     </main>
     <footer><span>Less friction. More sharing.</span><nav aria-label="Contact"><a id="feedback-link" hidden>Send feedback</a><a id="abuse-link" hidden>Report abuse</a></nav></footer>
   </div>
