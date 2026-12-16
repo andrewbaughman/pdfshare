@@ -13,10 +13,16 @@ struct ContentView: View {
         NavigationStack {
             List {
                 Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("A FILE. A LINK. THAT’S IT.").font(.caption.weight(.semibold)).tracking(1.5).foregroundStyle(QuickshareStyle.green)
+                        Text("Your file, ready to share.").font(.largeTitle.weight(.semibold))
+                        Text("Upload a file. Get a link and a QR code.").foregroundStyle(.secondary)
+                    }.padding(.vertical, 8)
                     Button("Choose a file to share", systemImage: "doc.badge.plus") { choosingFile = true }
                     Text("Files up to 25 MiB. Anyone with the link can access the file for seven days.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
+                .listRowBackground(QuickshareStyle.card)
                 if !pending.isEmpty {
                     Section("Pending uploads") {
                         ForEach(pending) { file in
@@ -35,12 +41,15 @@ struct ContentView: View {
                             reload()
                         }
                     }
+                    .listRowBackground(QuickshareStyle.card)
                 }
                 if !results.isEmpty {
                     Section("Saved links") {
                         ForEach(results) { result in
                             NavigationLink(result.name) {
-                                Form { ResultSections(result: result) }.navigationTitle("Saved links")
+                                Form { ResultSections(result: result) }
+                                    .scrollContentBackground(.hidden).background(QuickshareStyle.background)
+                                    .tint(QuickshareStyle.green).navigationTitle("Saved links")
                             }
                         }
                         .onDelete { offsets in
@@ -48,8 +57,12 @@ struct ContentView: View {
                             reload()
                         }
                     }
+                    .listRowBackground(QuickshareStyle.card)
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(QuickshareStyle.background)
+            .tint(QuickshareStyle.green)
             .navigationTitle("Quickshare")
             .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.item]) { selection in
                 do {

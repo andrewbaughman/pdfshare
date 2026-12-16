@@ -4,6 +4,38 @@
   background:#f5f6f0;
   font-synthesis:none;
   line-height:1.5}
+.saved-section{grid-column:2;grid-row:2;align-self:start;min-width:0;width:100%}
+.intro{grid-column:1/-1;grid-row:1}
+main:not(.delete-main)>.card{grid-column:1;grid-row:2}
+.saved-heading{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.saved-section h2{margin:0}
+.saved-section>p{margin:8px 0 16px}
+#saved-list{list-style:none;padding:0;margin:0}
+#saved-list{background:#fff;border:1px solid #e1e4d9;border-radius:12px;overflow:hidden}
+#saved-list:empty{display:none}
+#saved-list>li{padding:12px 18px;border-bottom:1px solid #e1e4d9}
+#saved-list>li:last-child{border-bottom:0}
+#saved-list .saved-item{margin:0;color:#182d25;font-size:14px}
+#saved-list .saved-item>summary{cursor:pointer;overflow-wrap:anywhere;font-weight:600}
+.saved-name{margin-right:8px}
+.saved-expiry{display:block;padding-left:18px;color:#66735e;font-size:12px;font-weight:400}
+.saved-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.saved-detail{padding:12px 0 16px;overflow-wrap:anywhere}
+.saved-detail h3{margin:0;font-size:16px}
+.saved-detail p,.deletion-link p{font-size:12px;color:#52634f}
+.saved-detail label{display:block;font-size:12px;font-weight:600;margin:16px 0 6px}
+.saved-detail input{display:block;margin-top:6px}
+.saved-detail button{margin:6px 8px 0 0}
+.saved-detail canvas{display:block;max-width:100%;height:auto;margin:12px 0}
+.saved-view{display:inline-block;text-decoration:none;margin:6px 8px 0 0}
+.deletion-link{margin:18px 0;font-size:12px}
+.deletion-link button{margin:8px 8px 0 0}
+.result-actions{display:flex;align-items:center;gap:12px;margin-top:10px}
+#cancel-upload{margin-top:8px}
+main:not(.delete-main){align-items:start}
+main:not(.delete-main) .intro h1{font-size:clamp(36px,4vw,50px);line-height:1.2;letter-spacing:-0.025em;margin-bottom:12px}
+main:not(.delete-main) .intro .eyebrow{margin-bottom:10px}
+main:not(.delete-main) .intro .lede{margin:0}
   *{
     box-sizing:border-box}
     body{
@@ -327,6 +359,7 @@
                                                                                                                                   outline:3px solid #76a78d;
                                                                                                                                   outline-offset:3px}
                                                                                                                                   @media(max-width:760px){
+                                                                                                                                    .intro,main:not(.delete-main)>.card,.saved-section{grid-column:1;grid-row:auto}
                                                                                                                                     .support-link { font-size:12px; padding:9px 11px }
                                                                                                                                     .shell{
                                                                                                                                       max-width:540px;

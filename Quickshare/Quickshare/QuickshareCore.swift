@@ -2,9 +2,30 @@ import Foundation
 import Observation
 import Security
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 import WebKit
 import CoreImage.CIFilterBuiltins
+
+enum QuickshareStyle {
+    static let green = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(red: 0.55, green: 0.78, blue: 0.64, alpha: 1) : UIColor(red: 0.14, green: 0.39, blue: 0.30, alpha: 1)
+    })
+    static let background = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(red: 0.08, green: 0.11, blue: 0.09, alpha: 1) : UIColor(red: 0.96, green: 0.97, blue: 0.94, alpha: 1)
+    })
+    static let card = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(red: 0.13, green: 0.17, blue: 0.14, alpha: 1) : .white
+    })
+}
+
+private struct QuickshareFormStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        content.tint(QuickshareStyle.green)
+            .scrollContentBackground(.hidden)
+            .background(QuickshareStyle.background)
+    }
+}
 
 enum QuickshareConfig {
     static let origin = URL(string: "https://filesharen.app")!
@@ -229,6 +250,7 @@ struct UploadView: View {
                         Text(ByteCountFormatter.string(fromByteCount: model.file.size, countStyle: .file))
                             .foregroundStyle(.secondary)
                     }
+                    .listRowBackground(QuickshareStyle.card)
                     Section {
                         Text("Anyone with the public link can open or download this file. Links expire after seven days.")
                         if model.isUploading {
@@ -238,11 +260,13 @@ struct UploadView: View {
                             Button("Verify and upload") { model.isVerifying = true }
                         }
                     }
+                    .listRowBackground(QuickshareStyle.card)
                 }
                 if let error = model.error {
                     Section { Text(error).foregroundStyle(.red) }
                 }
             }
+            .modifier(QuickshareFormStyle())
             .navigationTitle(model.result == nil ? "Share file" : "File ready")
             .toolbar { if let done { ToolbarItem(placement: .confirmationAction) { Button("Done", action: done) } } }
             .sheet(isPresented: $model.isVerifying) {
@@ -264,6 +288,7 @@ struct ResultSections: View {
             Button("Show QR code") { showQR = true }
             Text("Expires \(result.expiresAt.formatted(date: .abbreviated, time: .shortened))")
         }
+        .listRowBackground(QuickshareStyle.card)
         Section("Private deletion link") {
             Text("Anyone with this link can delete the file. Save it somewhere safe.")
             Text(result.deleteUrl.absoluteString).textSelection(.enabled)
@@ -273,6 +298,7 @@ struct ResultSections: View {
             }
             ShareLink("Share private deletion link", item: result.deleteUrl)
         }
+        .listRowBackground(QuickshareStyle.card)
         .sheet(isPresented: $showQR) {
             VStack(spacing: 20) {
                 Text("Public link QR code").font(.headline)
@@ -281,7 +307,8 @@ struct ResultSections: View {
                         .accessibilityLabel("QR code for public link")
                 }
                 Button("Done") { showQR = false }
-            }.padding()
+            }.padding().frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(QuickshareStyle.background).tint(QuickshareStyle.green)
         }
     }
 
