@@ -2,10 +2,23 @@ import Foundation
 import Observation
 import Security
 import SwiftUI
+import UIKit
 import QuickLook
 import UniformTypeIdentifiers
 import WebKit
 import CoreImage.CIFilterBuiltins
+
+enum QuickshareStyle {
+    static let green = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(red: 0.55, green: 0.78, blue: 0.64, alpha: 1) : UIColor(red: 0.14, green: 0.39, blue: 0.30, alpha: 1)
+    })
+    static let background = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(red: 0.08, green: 0.11, blue: 0.09, alpha: 1) : UIColor(red: 0.96, green: 0.97, blue: 0.94, alpha: 1)
+    })
+    static let card = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(red: 0.13, green: 0.17, blue: 0.14, alpha: 1) : .white
+    })
+}
 
 enum QuickshareConfig {
     static let origin = URL(string: "https://filesharen.app")!
@@ -402,6 +415,7 @@ struct ResultSections: View {
             }
             Text("Expires \(result.expiresAt.formatted(date: .abbreviated, time: .shortened))")
         }
+        .listRowBackground(QuickshareStyle.card)
         Section("Deletion link") {
             LinkCopyRow(url: result.deleteUrl, label: "Copy deletion link", isPrivate: true)
             ShareLink("Share deletion link", item: result.deleteUrl)
@@ -426,6 +440,7 @@ struct ResultSections: View {
                     Button("OK") { error = nil }
                 } message: { Text(error ?? "") }
         }
+        .listRowBackground(QuickshareStyle.card)
     }
 
     private func loadPreview() async {
@@ -499,7 +514,8 @@ private struct QRCodeView: View {
                     .accessibilityLabel("QR code for file link")
             }
             Button("Done") { dismiss() }
-        }.padding()
+            }.padding().frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(QuickshareStyle.background).tint(QuickshareStyle.green)
     }
 
     private var qrImage: UIImage? {

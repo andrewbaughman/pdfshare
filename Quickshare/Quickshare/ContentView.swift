@@ -13,6 +13,9 @@ private struct SavedResultView: View {
                 onDeleted()
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(QuickshareStyle.background)
+        .tint(QuickshareStyle.green)
         .navigationTitle(result.name)
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -102,6 +105,7 @@ struct ContentView: View {
                                          delete: delete)
                             .disabled(!deleting.isEmpty)
                     }
+                    .listRowBackground(QuickshareStyle.card)
                 }
                 if !expired.isEmpty {
                     Section {
