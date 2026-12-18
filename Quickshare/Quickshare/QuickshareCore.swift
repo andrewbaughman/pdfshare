@@ -2,30 +2,10 @@ import Foundation
 import Observation
 import Security
 import SwiftUI
-import UIKit
+import QuickLook
 import UniformTypeIdentifiers
 import WebKit
 import CoreImage.CIFilterBuiltins
-
-enum QuickshareStyle {
-    static let green = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark ? UIColor(red: 0.55, green: 0.78, blue: 0.64, alpha: 1) : UIColor(red: 0.14, green: 0.39, blue: 0.30, alpha: 1)
-    })
-    static let background = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark ? UIColor(red: 0.08, green: 0.11, blue: 0.09, alpha: 1) : UIColor(red: 0.96, green: 0.97, blue: 0.94, alpha: 1)
-    })
-    static let card = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark ? UIColor(red: 0.13, green: 0.17, blue: 0.14, alpha: 1) : .white
-    })
-}
-
-private struct QuickshareFormStyle: ViewModifier {
-    func body(content: Content) -> some View {
-        content.tint(QuickshareStyle.green)
-            .scrollContentBackground(.hidden)
-            .background(QuickshareStyle.background)
-    }
-}
 
 enum QuickshareConfig {
     static let origin = URL(string: "https://filesharen.app")!
@@ -47,6 +27,19 @@ struct UploadResult: Codable, Identifiable, Hashable {
     let url: URL
     let deleteUrl: URL
     let expiresAt: Date
+    // A distinct key excludes sizes previously inferred from the staged file.
+    var serverSize: Int64? = nil
+
+    func fetchSize() async -> Int64? {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.httpMethod = "HEAD"
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        guard let (_, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse, http.statusCode == 200,
+              let length = http.value(forHTTPHeaderField: "Content-Length"),
+              let bytes = Int64(length), bytes > 0 else { return nil }
+        return bytes
+    }
 }
 
 enum SharedStore {
@@ -106,8 +99,8 @@ enum SharedStore {
         }
     }
 
-    static func remove(_ file: StagedFile) {
-        try? FileManager.default.removeItem(at: directory.appendingPathComponent(file.id.uuidString))
+    static func remove(_ file: StagedFile) throws {
+        try FileManager.default.removeItem(at: directory.appendingPathComponent(file.id.uuidString))
     }
 
     static func save(_ result: UploadResult) throws {
@@ -140,41 +133,62 @@ enum SharedStore {
             .sorted { $0.expiresAt > $1.expiresAt }
     }
 
-    static func remove(_ result: UploadResult) throws {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+    private static func resultQuery(_ result: UploadResult) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
                                     kSecAttrService as String: "Quickshare.Uploads",
                                     kSecAttrAccount as String: result.id.uuidString,
                                     kSecAttrAccessGroup as String: QuickshareConfig.keychainGroup]
-        let status = SecItemDelete(query as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else {
-            throw Failure.message("The file was deleted, but its saved link could not be removed (Keychain error \(status)).")
-        }
     }
 
-    static func deleteFile(_ result: UploadResult) async throws {
-        guard result.deleteUrl.scheme == QuickshareConfig.origin.scheme,
-              result.deleteUrl.host == QuickshareConfig.origin.host,
-              result.deleteUrl.path == "/delete", let fragment = result.deleteUrl.fragment else {
-            throw Failure.message("The deletion link is invalid.")
+    static func cacheServerSize(_ result: UploadResult) {
+        guard let data = try? JSONEncoder().encode(result) else { return }
+        // Update only, so a late metadata response cannot recreate a deleted link.
+        SecItemUpdate(resultQuery(result) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+    }
+
+    static func remove(_ result: UploadResult) throws {
+        let status = SecItemDelete(resultQuery(result) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw Failure.message("Storage was cleared, but history could not be updated. Retry deletion.")
         }
-        let parts = fragment.split(separator: ".", omittingEmptySubsequences: false)
-        let valid = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
+    }
+}
+
+enum FileDeletion {
+    private struct Receipt: Decodable {
+        let storage: String
+    }
+
+    static func delete(_ result: UploadResult) async throws {
+        let parts = (result.deleteUrl.fragment ?? "").split(separator: ".", omittingEmptySubsequences: false)
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
         guard parts.count == 2, parts[0].count == 22, parts[1].count == 43,
-              parts.allSatisfy({ $0.unicodeScalars.allSatisfy { valid.contains($0) } }) else {
+              parts.allSatisfy({ !$0.unicodeScalars.contains(where: { !allowed.contains($0) }) }) else {
             throw Failure.message("The deletion link is invalid.")
         }
         var request = URLRequest(url: QuickshareConfig.origin.appendingPathComponent("api/files/\(parts[0])/delete"))
         request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(QuickshareConfig.origin.absoluteString, forHTTPHeaderField: "Origin")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: ["token": String(parts[1])])
+        request.setValue("1", forHTTPHeaderField: "X-Confirm-Storage")
         let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse,
-              (200..<300).contains(http.statusCode) || http.statusCode == 410,
-              let result = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              result["deleted"] as? Bool == true else {
-            throw Failure.message("Could not confirm deletion. Please try again.")
+        guard let http = response as? HTTPURLResponse else {
+            throw Failure.message("The service returned an invalid deletion response.")
         }
+        switch http.statusCode {
+        case 200:
+            guard (try? JSONDecoder().decode(Receipt.self, from: data))?.storage == "removed" else {
+                throw Failure.message("The server accepted deletion but did not confirm storage removal. The history entry was kept.")
+            }
+        case 202:
+            throw Failure.message("The link is disabled. Storage cleanup is still pending. Retry later to clear history.")
+        case 403:
+            throw Failure.message("The server rejected the deletion link. It may be invalid or the file may already be gone.")
+        default:
+            throw Failure.message("The service could not complete deletion (HTTP \(http.statusCode)). Retry later.")
+        }
+        try SharedStore.remove(result)
     }
 }
 
@@ -193,17 +207,38 @@ private struct ServerResult: Decodable {
     var file: StagedFile
     var result: UploadResult?
     var error: String?
-    var isVerifying = false
+    private var verificationToken: String?
+    private(set) var verifiedAt: Date?
+    private(set) var verificationID = UUID()
     var isUploading = false
     var progress: Double = 0
     private var task: Task<Void, Never>?
 
     init(file: StagedFile) { self.file = file }
 
-    func upload(token: String) {
-        guard !isUploading else { return }
-        isVerifying = false
+    func verified(_ token: String, for id: UUID) {
+        guard id == verificationID, !isUploading, result == nil, verifiedAt == nil else { return }
+        verificationToken = token
+        verifiedAt = Date()
+    }
+
+    func restartVerification() {
+        verificationID = UUID()
+        verificationToken = nil
+        verifiedAt = nil
+    }
+
+    func upload() {
+        guard !isUploading, result == nil else { return }
+        // Allow a minute for the upload before the five-minute token expires.
+        guard let token = verificationToken, let verifiedAt,
+              (0..<240).contains(Date().timeIntervalSince(verifiedAt)) else {
+            restartVerification()
+            return
+        }
         isUploading = true
+        restartVerification()
+        progress = 0
         error = nil
         task = Task {
             do {
@@ -235,7 +270,7 @@ private struct ServerResult: Decodable {
                 self.result = result
                 do {
                     try SharedStore.save(result)
-                    SharedStore.remove(file)
+                    try SharedStore.remove(file)
                 } catch { self.error = error.localizedDescription }
             } catch is CancellationError {
                 error = "Upload cancelled. If the server already saved the file, it will expire automatically."
@@ -261,6 +296,7 @@ private final class UploadProgress: NSObject, URLSessionTaskDelegate, @unchecked
 
 struct UploadView: View {
     @State private var model: UploadModel
+    @State private var wasDeleted = false
     var done: (() -> Void)?
 
     init(file: StagedFile, done: (() -> Void)? = nil) {
@@ -271,35 +307,60 @@ struct UploadView: View {
     var body: some View {
         NavigationStack {
             Form {
-                if let result = model.result {
-                    ResultSections(result: result)
+                if wasDeleted {
+                    Section { Text("File deleted.") }
+                } else if let result = model.result {
+                    Section {
+                        Label("Upload successful", systemImage: "checkmark.circle.fill")
+                            .font(.headline)
+                            .foregroundStyle(.green)
+                    }
+                    ResultSections(result: result) { wasDeleted = true }
                 } else {
                     Section("File") {
                         Text(model.file.name)
                         Text(ByteCountFormatter.string(fromByteCount: model.file.size, countStyle: .file))
                             .foregroundStyle(.secondary)
                     }
-                    .listRowBackground(QuickshareStyle.card)
                     Section {
-                        Text("Anyone with the public link can open or download this file. Links expire after seven days.")
+                        Text("Files can be up to 25 MiB. Anyone with the public link can open or download this file for 7 days.")
+                            .fixedSize(horizontal: false, vertical: true)
                         if model.isUploading {
                             ProgressView(value: model.progress) { Text("Uploading…") }
                             Button("Cancel upload", role: .cancel) { model.cancel() }
                         } else {
-                            Button("Verify and upload") { model.isVerifying = true }
+                            if let verifiedAt = model.verifiedAt {
+                                Label("Verified", systemImage: "checkmark.shield")
+                                    .foregroundStyle(.secondary)
+                                    .task(id: verifiedAt) {
+                                        let remaining = max(0, 240 + verifiedAt.timeIntervalSinceNow)
+                                        do { try await Task.sleep(for: .seconds(remaining)) }
+                                        catch { return }
+                                        if model.verifiedAt == verifiedAt { model.restartVerification() }
+                                    }
+                            } else {
+                                let attempt = model.verificationID
+                                VerificationWebView { token in
+                                    model.verified(token, for: attempt)
+                                }
+                                .id(attempt)
+                                .frame(height: 320)
+                                .listRowInsets(EdgeInsets())
+                                Button("Retry verification") { model.restartVerification() }
+                            }
+                            Button("Upload File") { model.upload() }
+                                .disabled(model.verifiedAt == nil)
                         }
                     }
-                    .listRowBackground(QuickshareStyle.card)
                 }
                 if let error = model.error {
                     Section { Text(error).foregroundStyle(.red) }
                 }
             }
-            .modifier(QuickshareFormStyle())
             .navigationTitle(model.result == nil ? "Share file" : "File ready")
             .toolbar { if let done { ToolbarItem(placement: .confirmationAction) { Button("Done", action: done) } } }
-            .sheet(isPresented: $model.isVerifying) {
-                VerificationView { token in model.upload(token: token) }
+            .sensoryFeedback(.success, trigger: model.result?.id) { previous, current in
+                previous == nil && current != nil
             }
         }
     }
@@ -307,62 +368,146 @@ struct UploadView: View {
 
 struct ResultSections: View {
     let result: UploadResult
+    var onDeleted: (() -> Void)? = nil
     @State private var showQR = false
+    @State private var confirmDelete = false
+    @State private var isDeleting = false
+    @State private var isLoadingPreview = false
+    @State private var previewURL: URL?
+    @State private var error: String?
+
     var body: some View {
-        Section("Public link") {
-            Text(result.name)
-            Text(result.url.absoluteString).textSelection(.enabled)
-            Button("Copy public link") { UIPasteboard.general.url = result.url }
+        Section("File link") {
+            LinkCopyRow(url: result.url, label: "Copy file link", isPrivate: false)
             ShareLink(item: result.url)
-            Button("Show QR code") { showQR = true }
+            Button("Show QR code", systemImage: "qrcode") { showQR = true }
+                .sheet(isPresented: $showQR) {
+                    QRCodeView(url: result.url)
+                }
+            Button {
+                Task { await loadPreview() }
+            } label: {
+                if isLoadingPreview {
+                    ProgressView("Loading preview…")
+                } else {
+                    Label("Preview file", systemImage: "doc.text.magnifyingglass")
+                }
+            }
+            .disabled(isLoadingPreview)
+            .quickLookPreview($previewURL)
+            .onChange(of: previewURL) { oldURL, newURL in
+                if newURL == nil, let oldURL {
+                    try? FileManager.default.removeItem(at: oldURL.deletingLastPathComponent())
+                }
+            }
             Text("Expires \(result.expiresAt.formatted(date: .abbreviated, time: .shortened))")
         }
-        .listRowBackground(QuickshareStyle.card)
-        Section("Private deletion link") {
-            Text("Anyone with this link can delete the file. Save it somewhere safe.")
-            Text(result.deleteUrl.absoluteString).textSelection(.enabled)
-            Button("Copy private deletion link") {
-                UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: result.deleteUrl.absoluteString]],
-                                             options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(300)])
-            }
-            ShareLink("Share private deletion link", item: result.deleteUrl)
-        }
-        .listRowBackground(QuickshareStyle.card)
-        .sheet(isPresented: $showQR) {
-            VStack(spacing: 20) {
-                Text("Public link QR code").font(.headline)
-                if let image = qrImage(result.url.absoluteString) {
-                    Image(uiImage: image).interpolation(.none).resizable().scaledToFit().frame(maxWidth: 280)
-                        .accessibilityLabel("QR code for public link")
+        Section("Deletion link") {
+            LinkCopyRow(url: result.deleteUrl, label: "Copy deletion link", isPrivate: true)
+            ShareLink("Share deletion link", item: result.deleteUrl)
+            Button(role: .destructive) {
+                confirmDelete = true
+            } label: {
+                if isDeleting {
+                    ProgressView("Deleting…")
+                } else {
+                    Text("Delete file")
                 }
-                Button("Done") { showQR = false }
-            }.padding().frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(QuickshareStyle.background).tint(QuickshareStyle.green)
+            }
+                .disabled(isDeleting)
+                .confirmationDialog("Delete this file?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                    Button("Delete file", role: .destructive) { Task { await deleteFile() } }
+                } message: {
+                    Text("This removes the file from storage and history. The link will stop working.")
+                }
+                .alert("Unable to complete action", isPresented: Binding(
+                    get: { error != nil }, set: { if !$0 { error = nil } }
+                )) {
+                    Button("OK") { error = nil }
+                } message: { Text(error ?? "") }
         }
     }
 
-    private func qrImage(_ value: String) -> UIImage? {
-        let filter = CIFilter.qrCodeGenerator()
-        filter.message = Data(value.utf8)
-        guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 10, y: 10)),
-              let cg = CIContext().createCGImage(output, from: output.extent) else { return nil }
-        return UIImage(cgImage: cg)
+    private func loadPreview() async {
+        isLoadingPreview = true
+        defer { isLoadingPreview = false }
+        do {
+            let (temporaryURL, response) = try await URLSession.shared.download(from: result.url)
+            guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {
+                throw Failure.message("The file is unavailable or the link has expired.")
+            }
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let name = (result.name as NSString).lastPathComponent
+            let destination = directory.appendingPathComponent(name.isEmpty ? "file" : name)
+            try FileManager.default.moveItem(at: temporaryURL, to: destination)
+            previewURL = destination
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func deleteFile() async {
+        guard !isDeleting else { return }
+        isDeleting = true
+        defer { isDeleting = false }
+        do {
+            try await FileDeletion.delete(result)
+            onDeleted?()
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 }
 
-struct VerificationView: View {
-    @Environment(\.dismiss) private var dismiss
-    let complete: (String) -> Void
+private struct LinkCopyRow: View {
+    let url: URL
+    let label: LocalizedStringKey
+    let isPrivate: Bool
+
     var body: some View {
-        NavigationStack {
-            VerificationWebView { token in
-                dismiss()
-                complete(token)
+        HStack(alignment: .center) {
+            Text(url.absoluteString).textSelection(.enabled)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                if isPrivate {
+                    UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: url.absoluteString]],
+                        options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(300)])
+                } else {
+                    UIPasteboard.general.url = url
+                }
+            } label: {
+                Image(systemName: "doc.on.doc")
             }
-            .navigationTitle("Verification")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(label)
         }
+    }
+}
+
+private struct QRCodeView: View {
+    let url: URL
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 20) {
+            Text("File link QR code").font(.headline)
+            if let image = qrImage {
+                Image(uiImage: image).interpolation(.none).resizable().scaledToFit().frame(maxWidth: 280)
+                    .accessibilityLabel("QR code for file link")
+            }
+            Button("Done") { dismiss() }
+        }.padding()
+    }
+
+    private var qrImage: UIImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(url.absoluteString.utf8)
+        guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 10, y: 10)),
+              let cg = CIContext().createCGImage(output, from: output.extent) else { return nil }
+        return UIImage(cgImage: cg)
     }
 }
 

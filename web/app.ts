@@ -69,9 +69,9 @@ async function uploadPage(): Promise<void> {
       try {
         const match = /^#([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{43})$/.exec(new URL(entry.deleteUrl).hash);
         if (!match) throw new Error('Invalid deletion link');
-        const response = await fetch(`/api/files/${match[1]}/delete`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: match[2] }) });
-        const result = await response.json() as { deleted?: boolean };
-        if (!(response.ok || response.status === 410) || result.deleted !== true) throw new Error('Deletion failed');
+        const response = await fetch(`/api/files/${match[1]}/delete`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Confirm-Storage': '1' }, body: JSON.stringify({ token: match[2] }) });
+        const result = await response.json() as { deleted?: boolean; storage?: string };
+        if (response.status !== 200 || result.deleted !== true || result.storage !== 'removed') throw new Error('Deletion not confirmed');
         saveEntries(readSaved().filter(item => item.deleteUrl !== entry.deleteUrl));
       } catch { failures++; }
     }
