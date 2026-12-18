@@ -40,16 +40,6 @@ struct ContentView: View {
         let expired = results.filter { $0.expiresAt <= now }
         NavigationStack {
             List {
-                Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("A FILE. A LINK. THAT’S IT.").font(.caption.weight(.semibold)).tracking(1.5).foregroundStyle(QuickshareStyle.green)
-                        Text("Your file, ready to share.").font(.largeTitle.weight(.semibold))
-                        Text("Upload a file. Get a link and a QR code.").foregroundStyle(.secondary)
-                    }.padding(.vertical, 8)
-                    Text("Files up to 25 MiB. Anyone with the link can access the file for seven days.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                .listRowBackground(QuickshareStyle.card)
                 if pending.isEmpty && results.isEmpty {
                     VStack(spacing: 12) {
                         Image(systemName: "square.and.arrow.up")
