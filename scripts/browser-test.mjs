@@ -154,9 +154,9 @@ try {
   assert.equal(opened.headers()['content-type'], 'application/pdf');
   await page.reload();
   assert.equal(await page.locator('#saved-list .saved-name').first().textContent(), 'browser-test.pdf');
-  assert.equal(await page.locator('#saved-list .saved-actions button', { hasText: 'Copy' }).isVisible(), true);
-  assert.equal(await page.locator('#saved-list .saved-actions button', { hasText: 'Share' }).isVisible(), true);
-  assert.equal(await page.locator('#saved-list .saved-actions button', { hasText: 'Delete' }).isVisible(), true);
+  assert.equal(await page.getByRole('button', { name: 'Copy link for browser-test.pdf' }).isVisible(), true);
+  assert.equal(await page.getByRole('button', { name: 'Share link for browser-test.pdf' }).isVisible(), true);
+  assert.equal(await page.getByRole('button', { name: 'Delete file browser-test.pdf' }).isVisible(), true);
   assert.equal(await page.locator('#saved-list canvas').isVisible(), false);
   await page.locator('#saved-list summary').first().click();
   assert.equal(await page.locator('#saved-list input').nth(0).inputValue(), url);
@@ -172,12 +172,21 @@ try {
   await page.evaluate(() => { const items = JSON.parse(localStorage.getItem('quickshare-saved-links-v1')); items[0].expiresAt = '2000-01-01T00:00:00Z'; localStorage.setItem('quickshare-saved-links-v1', JSON.stringify(items)); });
   await page.reload();
   assert.match(await page.locator('#saved-list > li').innerText(), /Expired/);
-  await page.locator('#saved-list .saved-actions button', { hasText: 'Delete' }).click();
+  await page.route('**/api/files/*/delete', route => route.fulfill({ status: 503, json: { error: 'Unavailable' } }));
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', { name: 'Delete file browser-test.pdf' }).click();
+  await page.waitForFunction(() => document.getElementById('message').textContent.includes('Could not complete deletion'));
+  assert.equal(await page.locator('#saved-list > li').count(), 1);
+  assert.equal((await fetch(url)).status, 200);
+  await page.unroute('**/api/files/*/delete');
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', { name: 'Delete file browser-test.pdf' }).click();
+  await page.waitForFunction(() => document.getElementById('saved-empty').hidden === false);
   assert.equal(await page.locator('#saved-empty').isVisible(), true);
-  assert.equal((await fetch(url)).status, 200, 'Removing saved link must not delete the file');
+  assert.equal((await fetch(url)).status, 410, 'Deleting saved link must revoke the file');
   await page.goto(deleteUrl);
   await page.waitForFunction(() => !location.hash);
-  assert.equal((await fetch(url, { method: 'HEAD' })).status, 200, 'Opening delete page must not delete');
+  assert.equal((await fetch(url, { method: 'HEAD' })).status, 410);
   await page.locator('#delete-button').click();
   await page.waitForFunction(() => document.getElementById('delete-button').textContent === 'File deleted');
   assert.equal((await fetch(url)).status, 410);
@@ -225,6 +234,19 @@ try {
   assert.equal(zipDownload.suggestedFilename(), zipName);
   assert.deepEqual(await readFile(await zipDownload.path()), zip);
   await viewer.close();
+
+  let deleteAttempts = 0;
+  await page.route('**/api/files/*/delete', route => {
+    deleteAttempts++;
+    return deleteAttempts === 1 ? route.fulfill({ status: 503, json: { error: 'Unavailable' } }) : route.continue();
+  });
+  const beforeBulk = await page.locator('#saved-list > li').count();
+  assert.ok(beforeBulk > 1);
+  page.once('dialog', dialog => dialog.accept());
+  await page.locator('#clear-saved').click();
+  await page.waitForFunction(() => document.getElementById('message').textContent.includes('Could not complete deletion for 1 file'));
+  assert.equal(await page.locator('#saved-list > li').count(), 1, 'Bulk deletion must retain only the failed entry');
+  await page.unroute('**/api/files/*/delete');
 
   const desktopUpload = await page.locator('main > .card').boundingBox();
   const desktopSaved = await page.locator('.saved-section').boundingBox();

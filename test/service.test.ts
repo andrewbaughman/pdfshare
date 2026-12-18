@@ -328,6 +328,20 @@ describe('expiration, deletion, and cleanup', () => {
     expect(response.status).toBe(200);
     expect((await followShortLink(url)).status).toBe(410);
     expect(await env.PDFS.head(`pdf/${id}`)).toBeNull();
+    const repeated = await call(`/api/files/${id}/delete`, { method: 'POST', body: JSON.stringify({ token }) });
+    expect(repeated.status).toBe(410);
+    expect(await repeated.json()).toMatchObject({ deleted: true, alreadyDeleted: true });
+  });
+
+  it('allows authenticated deletion at expiry and reports purged files as already removed', async () => {
+    const { id, token } = await saved();
+    const expires = (await row(id))!.expires_at;
+    vi.spyOn(Date, 'now').mockReturnValue(expires);
+    expect((await call(`/api/files/${id}/delete`, { method: 'POST', body: JSON.stringify({ token: 'x'.repeat(43) }) })).status).toBe(403);
+    expect((await call(`/api/files/${id}/delete`, { method: 'POST', body: JSON.stringify({ token }) })).status).toBe(200);
+    await cleanup(env, expires + WEEK + HOUR);
+    expect(await row(id)).toBeNull();
+    expect((await call(`/api/files/${id}/delete`, { method: 'POST', body: JSON.stringify({ token }) })).status).toBe(410);
   });
 
   it('marks inaccessible before failed deletion and retries storage cleanup', async () => {

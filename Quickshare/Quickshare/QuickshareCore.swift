@@ -140,12 +140,41 @@ enum SharedStore {
             .sorted { $0.expiresAt > $1.expiresAt }
     }
 
-    static func remove(_ result: UploadResult) {
+    static func remove(_ result: UploadResult) throws {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                     kSecAttrService as String: "Quickshare.Uploads",
                                     kSecAttrAccount as String: result.id.uuidString,
                                     kSecAttrAccessGroup as String: QuickshareConfig.keychainGroup]
-        SecItemDelete(query as CFDictionary)
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw Failure.message("The file was deleted, but its saved link could not be removed (Keychain error \(status)).")
+        }
+    }
+
+    static func deleteFile(_ result: UploadResult) async throws {
+        guard result.deleteUrl.scheme == QuickshareConfig.origin.scheme,
+              result.deleteUrl.host == QuickshareConfig.origin.host,
+              result.deleteUrl.path == "/delete", let fragment = result.deleteUrl.fragment else {
+            throw Failure.message("The deletion link is invalid.")
+        }
+        let parts = fragment.split(separator: ".", omittingEmptySubsequences: false)
+        let valid = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
+        guard parts.count == 2, parts[0].count == 22, parts[1].count == 43,
+              parts.allSatisfy({ $0.unicodeScalars.allSatisfy { valid.contains($0) } }) else {
+            throw Failure.message("The deletion link is invalid.")
+        }
+        var request = URLRequest(url: QuickshareConfig.origin.appendingPathComponent("api/files/\(parts[0])/delete"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(QuickshareConfig.origin.absoluteString, forHTTPHeaderField: "Origin")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["token": String(parts[1])])
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode) || http.statusCode == 410,
+              let result = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              result["deleted"] as? Bool == true else {
+            throw Failure.message("Could not confirm deletion. Please try again.")
+        }
     }
 }
 

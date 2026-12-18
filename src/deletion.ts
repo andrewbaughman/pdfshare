@@ -13,7 +13,8 @@ export async function deleteFile(request: Request, env: Env, id: string): Promis
     throw new HttpError(400, 'A valid deletion token is required.');
   }
   const row = await env.DB.prepare('SELECT * FROM files WHERE id = ?').bind(id).first<FileRow>();
-  if (!row || !row.delete_hash || await hashToken(token) !== row.delete_hash) {
+  if (!row || row.object_deleted_at !== null) return json({ deleted: true, alreadyDeleted: true }, 410);
+  if (!row.delete_hash || await hashToken(token) !== row.delete_hash) {
     throw new HttpError(403, 'This deletion link is invalid or no longer available.');
   }
   const now = Date.now();

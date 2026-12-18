@@ -165,7 +165,8 @@ requests also count as Worker invocations in this configuration.
   Opening one does nothing until the user presses Delete. The fragment is removed
   from the address bar; keep the original link somewhere safe if you need to retry
   after closing/reloading the page. Tokens are discarded after confirmed storage
-  deletion, so reuse of a completed deletion link may report it is unavailable.
+  deletion. Reuse returns 410 with `deleted: true` when the file has already
+  been removed or its record purged; invalid tokens for existing files return 403.
 - Cleanup runs hourly, removes up to 200 due files per invocation, and retries
   failed deletes. Storage removal normally follows in the next hour; a backlog
   or outage delays physical deletion but never extends public access.

@@ -40,7 +40,7 @@ async function deletionPage(): Promise<void> {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: match[2] }),
       });
       const result = await response.json() as { error?: string };
-      if (!response.ok) throw new Error(result.error || 'Deletion failed. Please try again.');
+      if (!response.ok && !(response.status === 410 && (result as { deleted?: boolean }).deleted === true)) throw new Error(result.error || 'Deletion failed. Please try again.');
       button.textContent = 'File deleted';
       message('The link and QR code no longer provide access.');
     } catch (error) { button.disabled = false; message((error as Error).message, true); }
@@ -50,6 +50,7 @@ async function deletionPage(): Promise<void> {
 async function uploadPage(): Promise<void> {
   const storageKey = 'quickshare-saved-links-v1';
   let activeRequest: XMLHttpRequest | undefined;
+  let deleting = false;
   const readSaved = (): SavedLink[] => {
     const data: unknown = JSON.parse(localStorage.getItem(storageKey) || '[]');
     if (!Array.isArray(data)) throw new Error('Invalid saved links');
@@ -59,6 +60,25 @@ async function uploadPage(): Promise<void> {
     });
   };
   const saveEntries = (entries: SavedLink[]) => { localStorage.setItem(storageKey, JSON.stringify(entries)); renderSaved(entries); };
+  const deleteSaved = async (entries: SavedLink[]) => {
+    if (deleting || !window.confirm(`Delete ${entries.length === 1 ? 'this file' : `all ${entries.length} files`}? Links and QR codes will stop working. Downloaded copies cannot be removed.`)) return;
+    deleting = true;
+    document.querySelectorAll<HTMLButtonElement>('#saved-list button, #clear-saved').forEach(button => { button.disabled = true; });
+    let failures = 0;
+    for (const entry of entries) {
+      try {
+        const match = /^#([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{43})$/.exec(new URL(entry.deleteUrl).hash);
+        if (!match) throw new Error('Invalid deletion link');
+        const response = await fetch(`/api/files/${match[1]}/delete`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: match[2] }) });
+        const result = await response.json() as { deleted?: boolean };
+        if (!(response.ok || response.status === 410) || result.deleted !== true) throw new Error('Deletion failed');
+        saveEntries(readSaved().filter(item => item.deleteUrl !== entry.deleteUrl));
+      } catch { failures++; }
+    }
+    deleting = false;
+    try { renderSaved(readSaved()); } catch { /* Keep the existing display if storage is unavailable. */ }
+    message(failures ? `Could not complete deletion for ${failures} ${failures === 1 ? 'file' : 'files'}. Saved links remain so you can retry.` : 'File deletion complete.', failures > 0);
+  };
   const share = (url: string, button: HTMLButtonElement) => { if (typeof navigator.share !== 'function') { void copy(url, button); return; } void navigator.share({ url }).catch((error: unknown) => { if (!(error instanceof DOMException && error.name === 'AbortError')) message('Sharing failed. Copy the link instead.', true); }); };
   const renderSaved = (entries: SavedLink[]) => {
     const list = el('saved-list'); list.replaceChildren();
@@ -82,14 +102,14 @@ async function uploadPage(): Promise<void> {
       const description = document.createElement('p'); description.textContent = 'Anyone with this link can delete the file. Save it somewhere safe.'; body.append(description);
       details.append(summary, body);
       const actions = document.createElement('div'); actions.className = 'saved-actions';
-      const quickCopy = document.createElement('button'); quickCopy.type = 'button'; quickCopy.className = 'secondary'; quickCopy.textContent = 'Copy'; quickCopy.setAttribute('aria-label', `Copy link for ${entry.name}`); quickCopy.addEventListener('click', () => void copy(entry.url, quickCopy));
-      const quickShare = document.createElement('button'); quickShare.type = 'button'; quickShare.className = 'secondary'; quickShare.textContent = 'Share'; quickShare.setAttribute('aria-label', `Share link for ${entry.name}`); quickShare.addEventListener('click', () => share(entry.url, quickShare));
-      const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'secondary'; remove.textContent = 'Delete'; remove.setAttribute('aria-label', `Delete saved link for ${entry.name}`); remove.addEventListener('click', () => { try { saveEntries(readSaved().filter(item => item.url !== entry.url)); } catch { message('Unable to update saved links.', true); } });
+      const quickCopy = document.createElement('button'); quickCopy.type = 'button'; quickCopy.className = 'secondary'; quickCopy.textContent = '⧉'; quickCopy.title = 'Copy link'; quickCopy.setAttribute('aria-label', `Copy link for ${entry.name}`); quickCopy.addEventListener('click', () => void copy(entry.url, quickCopy));
+      const quickShare = document.createElement('button'); quickShare.type = 'button'; quickShare.className = 'secondary'; quickShare.textContent = '↗'; quickShare.title = 'Share link'; quickShare.setAttribute('aria-label', `Share link for ${entry.name}`); quickShare.addEventListener('click', () => share(entry.url, quickShare));
+      const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'secondary'; remove.textContent = '🗑'; remove.title = 'Delete file'; remove.setAttribute('aria-label', `Delete file ${entry.name}`); remove.addEventListener('click', () => void deleteSaved([entry]));
       actions.append(quickCopy, quickShare, remove); li.append(details, actions); list.append(li);
     }
   };
   try { renderSaved(readSaved()); } catch { message('Saved links are unavailable in this browser.', true); }
-  el('clear-saved').addEventListener('click', () => { if (!window.confirm('Delete all saved links from this browser? Uploaded files will remain available until they expire or are deleted.')) return; try { saveEntries([]); } catch { message('Unable to delete saved links.', true); } });
+  el('clear-saved').addEventListener('click', () => { try { void deleteSaved(readSaved()); } catch { message('Unable to read saved links.', true); } });
   el('cancel-upload').addEventListener('click', () => activeRequest?.abort());
   let config: Config;
   try {

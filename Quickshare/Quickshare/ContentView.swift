@@ -7,6 +7,9 @@ struct ContentView: View {
     @State private var pending: [StagedFile] = []
     @State private var results: [UploadResult] = []
     @State private var message: String?
+    @State private var toDelete: [UploadResult] = []
+    @State private var confirmingDeletion = false
+    @State private var deleting = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -46,16 +49,21 @@ struct ContentView: View {
                 if !results.isEmpty {
                     Section("Saved links") {
                         ForEach(results) { result in
-                            NavigationLink(result.name) {
-                                Form { ResultSections(result: result) }
-                                    .scrollContentBackground(.hidden).background(QuickshareStyle.background)
-                                    .tint(QuickshareStyle.green).navigationTitle("Saved links")
+                            HStack {
+                                NavigationLink(result.name) {
+                                    Form { ResultSections(result: result) }
+                                        .scrollContentBackground(.hidden).background(QuickshareStyle.background)
+                                        .tint(QuickshareStyle.green).navigationTitle("Saved links")
+                                }
+                                Button("Delete", role: .destructive) { toDelete = [result]; confirmingDeletion = true }
+                                    .buttonStyle(.borderless).disabled(deleting)
                             }
                         }
                         .onDelete { offsets in
-                            for offset in offsets { SharedStore.remove(results[offset]) }
-                            reload()
+                            toDelete = offsets.map { results[$0] }; confirmingDeletion = !toDelete.isEmpty
                         }
+                        .deleteDisabled(deleting)
+                        Button("Delete all files", role: .destructive) { toDelete = results; confirmingDeletion = true }.disabled(deleting)
                     }
                     .listRowBackground(QuickshareStyle.card)
                 }
@@ -83,7 +91,11 @@ struct ContentView: View {
             .sheet(item: $selectedFile, onDismiss: reload) { file in
                 UploadView(file: file) { selectedFile = nil }
             }
-            .alert("Unable to open file", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
+            .confirmationDialog("Delete \(toDelete.count == 1 ? "this file" : "all \(toDelete.count) files")?", isPresented: $confirmingDeletion, titleVisibility: .visible) {
+                Button("Delete file\(toDelete.count == 1 ? "" : "s")", role: .destructive) { Task { await deleteSelected() } }
+                Button("Cancel", role: .cancel) { toDelete = [] }
+            } message: { Text("Links and QR codes will stop working. Downloaded copies cannot be removed.") }
+            .alert("Quickshare", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
                 Button("OK") { message = nil }
             } message: { Text(message ?? "") }
             .onAppear(perform: reload)
@@ -94,5 +106,20 @@ struct ContentView: View {
     private func reload() {
         pending = SharedStore.pending()
         results = SharedStore.results()
+    }
+
+    @MainActor private func deleteSelected() async {
+        guard !deleting else { return }
+        deleting = true
+        var failed = 0
+        let selected = toDelete
+        for result in selected {
+            do { try await SharedStore.deleteFile(result); try SharedStore.remove(result) }
+            catch { failed += 1 }
+        }
+        toDelete = []
+        reload()
+        deleting = false
+        if failed > 0 { message = "Could not delete \(failed) file(s). Saved links remain so you can retry." }
     }
 }
