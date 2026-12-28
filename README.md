@@ -77,7 +77,19 @@ to a public feedback mailbox in each environment's Wrangler vars. These values a
 public. Each footer link stays hidden until its value is configured; abuse reports
 continue to use the separate `ABUSE_EMAIL` setting.
 
-To validate and update a deployment:
+GitHub Actions runs the web and Worker checks and Chrome browser tests on
+pull requests and pushes to `main`. After a passing push to `main`, the workflow
+applies pending production D1 migrations and deploys both production Workers.
+Direct pushes also deploy. Staging stays manual.
+
+Set the repository Actions secret `CLOUDFLARE_API_TOKEN` before merging.
+Scope it to the configured account and filesharen.app zone for Workers scripts,
+custom domains, routes and D1 migrations. The account ID is in the Wrangler
+configs. Only the production deployment step receives the token. If a deployment
+fails, correct the cause and rerun the failed job for the current main commit.
+Review migrations for compatibility with the running Worker before merging.
+
+To validate and update a deployment manually:
 
 1. Authenticate Wrangler using the existing secure environment token (or
    `npx wrangler login` on your own machine). Do not commit credential values.
