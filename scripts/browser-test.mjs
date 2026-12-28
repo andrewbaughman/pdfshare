@@ -78,6 +78,7 @@ try {
   await verificationPage.locator('#file').setInputFiles({ name: 'test.txt', mimeType: 'text/plain', buffer: Buffer.from('test') });
   await verificationPage.waitForFunction(() => window.testVerification);
   assert.equal(await verificationPage.locator('#turnstile').isVisible(), true);
+  assert.match(await verificationPage.locator('#turnstile').evaluate(node => getComputedStyle(node).justifyContent), /center/);
   assert.match(await verificationPage.locator('#upload-hint').textContent(), /verification below/);
   assert.equal(await verificationPage.locator('#upload-button').isDisabled(), true);
   await verificationPage.evaluate(() => window.testVerification.callback('verified'));
@@ -99,6 +100,8 @@ try {
   assert.match(url, /\/[A-Z0-9]{5}$/);
   assert.notEqual(await page.evaluate(() => document.activeElement?.id), 'share-url');
   assert.equal(await page.title(), 'Quickshare — Share a file');
+  assert.equal(await page.locator('#visit-link').getAttribute('href'), url);
+  assert.equal(await page.locator('#visit-link').getAttribute('target'), '_blank');
   await page.locator('#copy-link').click();
   await page.waitForFunction(() => document.getElementById('copy-link').textContent === 'Copied!');
   await page.locator('details summary').click();
@@ -139,6 +142,12 @@ try {
   const imageUrl = await shareFile(page, 'pixel.png', 'image/png', png);
   assert.equal((await viewer.goto(imageUrl)).headers()['content-type'], 'image/png');
   await viewer.waitForFunction(() => document.querySelector('img')?.naturalWidth === 1);
+
+  await page.locator('details summary').click();
+  await page.locator('#delete-button').click();
+  await page.getByText('File deleted', { exact: true }).waitFor();
+  assert.equal(await page.locator('#visit-link').isVisible(), false);
+  assert.equal((await fetch(imageUrl)).status, 410);
 
   const text = 'Résumé · こんにちは';
   const textUrl = await shareFile(page, 'notes.txt', 'text/plain', Buffer.from(text));
