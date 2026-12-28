@@ -25,11 +25,9 @@ async function copy(value: string, button: HTMLButtonElement): Promise<void> {
   catch { message('Select the link and copy it manually.', true); }
 }
 
-async function deletionPage(): Promise<void> {
+function setupDeletion(fragment: string, onDeleted?: () => void): void {
   const button = el<HTMLButtonElement>('delete-button');
-  const match = /^#([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{43})$/.exec(location.hash);
-  // Clear the fragment from the address bar/history after capturing it in memory.
-  history.replaceState(null, '', location.pathname);
+  const match = /^#([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{43})$/.exec(fragment);
   if (!match) { button.disabled = true; message('Open the complete private deletion link saved after upload.', true); return; }
   button.addEventListener('click', async () => {
     button.disabled = true;
@@ -41,6 +39,7 @@ async function deletionPage(): Promise<void> {
       const result = await response.json() as { error?: string };
       if (!response.ok) throw new Error(result.error || 'Deletion failed. Please try again.');
       button.textContent = 'File deleted';
+      onDeleted?.();
       message('The public link and QR code no longer provide access.');
     } catch (error) { button.disabled = false; message((error as Error).message, true); }
   });
@@ -150,14 +149,26 @@ async function uploadPage(): Promise<void> {
         const result = JSON.parse(xhr.responseText) as UploadResult & { error?: string };
         if (xhr.status !== 201) throw new Error(result.error || 'Upload failed. Please try again.');
         el<HTMLInputElement>('share-url').value = result.url;
+        el<HTMLAnchorElement>('visit-link').href = result.url;
         el<HTMLInputElement>('delete-url').value = result.deleteUrl;
+        setupDeletion(new URL(result.deleteUrl, location.href).hash, () => {
+          el('sharing-actions').hidden = true;
+          el('delete-button').closest('details')?.querySelectorAll('p, label, input, #copy-delete, summary').forEach(node => node.setAttribute('hidden', ''));
+          el('another').focus();
+        });
         const expires = el<HTMLTimeElement>('expires');
         expires.dateTime = result.expiresAt;
         expires.textContent = new Date(result.expiresAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+        el('intro').hidden = true;
         el('upload-panel').hidden = true; el('result-panel').hidden = false;
         try {
-          await QRCode.toCanvas(el<HTMLCanvasElement>('qr'), result.url, { width: 240, margin: 3, errorCorrectionLevel: 'M', color: { dark: '#182d25', light: '#ffffff' } });
-          el<HTMLAnchorElement>('download-qr').href = el<HTMLCanvasElement>('qr').toDataURL('image/png');
+          const canvas = el<HTMLCanvasElement>('qr');
+          await QRCode.toCanvas(canvas, result.url, { width: 480, margin: 4, errorCorrectionLevel: 'M', color: { dark: '#1c1c1e', light: '#ffffff' } });
+          // Keep the full PNG resolution while letting CSS size the displayed code.
+          canvas.style.removeProperty('width');
+          canvas.style.removeProperty('height');
+          el<HTMLAnchorElement>('download-qr').href = canvas.toDataURL('image/png');
+          el('qr-row').hidden = false;
         } catch { message('Your file is ready, but the QR code could not be created. Keep the links above.', true); }
         el('result-title').focus();
       } catch (error) { message((error as Error).message, true); }
@@ -172,4 +183,10 @@ async function uploadPage(): Promise<void> {
   copyDelete.addEventListener('click', () => void copy(el<HTMLInputElement>('delete-url').value, copyDelete));
   el('another').addEventListener('click', () => location.reload());
 }
-void (location.pathname === '/delete' || location.pathname === '/delete.html' ? deletionPage() : uploadPage());
+if (location.pathname === '/delete' || location.pathname === '/delete.html') {
+  setupDeletion(location.hash);
+  // Clear the fragment from the address bar/history after capturing it in memory.
+  history.replaceState(null, '', location.pathname);
+} else {
+  void uploadPage();
+}
