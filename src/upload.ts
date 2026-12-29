@@ -3,13 +3,14 @@ import { hashToken, HttpError, json, randomShareCode, randomToken, readLimited, 
 import { removeObject } from './cleanup';
 import { localMode, MAX_BYTES, WEEK, type Env } from './types';
 
-async function verifyTurnstile(request: Request, env: Env): Promise<void> {
+async function verifyTurnstile(request: Request, env: Env, client: 'web' | 'ios'): Promise<void> {
   // A local-only bypass keeps offline development independent of Cloudflare APIs.
   if (localMode(env)) return;
-  if (!env.TURNSTILE_SECRET_KEY) throw new HttpError(503, 'Uploads are not configured.');
+  const secret = client === 'ios' ? env.TURNSTILE_IOS_SECRET_KEY : env.TURNSTILE_SECRET_KEY;
+  if (!secret) throw new HttpError(503, 'Uploads are not configured.');
   const token = request.headers.get('X-Turnstile-Token');
   if (!token || token.length > 2048) throw new HttpError(400, 'Please complete the verification.');
-  const body = new URLSearchParams({ secret: env.TURNSTILE_SECRET_KEY, response: token });
+  const body = new URLSearchParams({ secret, response: token });
   const ip = request.headers.get('CF-Connecting-IP');
   if (ip) body.set('remoteip', ip);
   let result: { success: boolean; hostname?: string; action?: string };
@@ -20,16 +21,16 @@ async function verifyTurnstile(request: Request, env: Env): Promise<void> {
     if (!response.ok) throw new Error('verification unavailable');
     result = await response.json();
   } catch { throw new HttpError(503, 'Verification is unavailable. Please try again.'); }
-  if (!result.success || result.hostname !== new URL(env.APP_ORIGIN).hostname || result.action !== 'upload') {
+  if (result.success !== true || result.hostname !== new URL(env.APP_ORIGIN).hostname || result.action !== 'upload') {
     throw new HttpError(400, 'Verification failed. Please try again.');
   }
 }
 
-export async function upload(request: Request, env: Env): Promise<Response> {
+export async function upload(request: Request, env: Env, client: 'web' | 'ios' = 'web'): Promise<Response> {
   if (env.UPLOADS_ENABLED !== 'true') throw new HttpError(503, 'Uploads are temporarily paused.');
   const limited = await env.UPLOAD_LIMITER.limit({ key: request.headers.get('CF-Connecting-IP') || 'local' });
   if (!limited.success) return json({ error: 'Too many uploads. Try again in a minute.' }, 429);
-  await verifyTurnstile(request, env);
+  await verifyTurnstile(request, env, client);
   const bytes = await readLimited(request, MAX_BYTES);
   if (bytes.length === 0) throw new HttpError(400, 'Choose a non-empty file.');
   const budget = Number(env.STORAGE_BUDGET_BYTES);

@@ -57,6 +57,29 @@ beforeEach(async () => {
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe('native verification assets', () => {
+  it('keeps invisible iOS verification separate from the website', async () => {
+    const origin = 'https://share.test';
+    const production = { APP_ORIGIN: origin, PDF_ORIGIN: 'https://pdf.test', LOCAL_DEV: 'false',
+      TURNSTILE_SITE_KEY: 'web-public', TURNSTILE_SECRET_KEY: 'web-secret',
+      TURNSTILE_IOS_SITE_KEY: 'ios-public', TURNSTILE_IOS_SECRET_KEY: 'ios-secret' };
+    const page = await call(origin + '/api/ios/verification', {}, production);
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    expect(html).toContain('data-sitekey="ios-public"');
+    expect(html).not.toContain('ios-secret');
+    expect(await (await call(origin + '/api/config', {}, production)).json()).toMatchObject({ siteKey: 'web-public' });
+    const send = (path: string, overrides = production) => call(origin + path, { method: 'POST', body: pdf,
+      headers: { Origin: origin, 'X-Turnstile-Token': 'sample', 'CF-Connecting-IP': `192.0.2.${++ip}` } }, overrides);
+    const remote = vi.spyOn(globalThis, 'fetch');
+    expect((await send('/api/ios/uploads', { ...production, TURNSTILE_IOS_SECRET_KEY: '' })).status).toBe(503);
+    expect(remote).not.toHaveBeenCalled();
+    for (const [route, secret] of [['/api/ios/uploads', 'ios-secret'], ['/api/uploads', 'web-secret']]) {
+      remote.mockResolvedValueOnce(Response.json({ success: true, hostname: 'share.test', action: 'upload' }));
+      expect((await send(route)).status).toBe(201);
+      expect((remote.mock.lastCall?.[1]?.body as URLSearchParams).get('secret')).toBe(secret);
+    }
+  });
+
   it('serves the verification page and script from the app origin with website security headers', async () => {
     for (const path of ['/native-verification.html', '/native-verification.js']) {
       const response = await call(path);
