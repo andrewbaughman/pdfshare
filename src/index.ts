@@ -85,8 +85,9 @@ async function route(request: Request, env: Env): Promise<Response> {
     throw new HttpError(404, 'Not found.');
   }
   if (!['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
-  const path = url.pathname === '/' ? '/index.html' : url.pathname === '/delete' ? '/delete.html' : url.pathname;
-  const assets = new Set(['/index.html', '/delete.html', '/app.js', '/styles.css', '/favicon.svg', '/native-verification.html', '/native-verification.js']);
+  const path = url.pathname === '/' ? '/index.html' : ['/delete', '/privacy', '/support'].includes(url.pathname)
+    ? url.pathname + '.html' : url.pathname;
+  const assets = new Set(['/index.html', '/delete.html', '/privacy.html', '/support.html', '/app.js', '/styles.css', '/favicon.svg', '/native-verification.html', '/native-verification.js']);
   if (!assets.has(path)) throw new HttpError(404, 'Not found.');
   const assetUrl = new URL(path, url);
   return websiteHeaders(await env.ASSETS.fetch(new Request(assetUrl, request)));

@@ -195,3 +195,9 @@ details button { margin-top: 8px; width: 100%; }
   .wordmark { font-size: 1.125rem; }
   .intro p { font-size: .9375rem; }
 }
+
+main.information { width: calc(100% - 32px); max-width: 42rem; line-height: 1.6; }
+.information h1 { margin: .5rem 0 1rem; }
+.information h2 { margin: 1.75rem 0 .5rem; font-size: 1.25rem; }
+.information p + p { margin-top: 1rem; }
+.information a { color: var(--link); text-decoration: underline; text-underline-offset: .15em; }
