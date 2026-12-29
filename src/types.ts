@@ -9,6 +9,8 @@ export interface Env {
   LEGACY_PDF_ORIGIN?: string;
   TURNSTILE_SITE_KEY: string;
   TURNSTILE_SECRET_KEY?: string;
+  TURNSTILE_IOS_SITE_KEY?: string;
+  TURNSTILE_IOS_SECRET_KEY?: string;
   ABUSE_EMAIL: string;
   SUPPORT_URL: string;
   FEEDBACK_EMAIL: string;

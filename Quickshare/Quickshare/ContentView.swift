@@ -4,17 +4,20 @@ import UniformTypeIdentifiers
 private struct SavedResultView: View {
     let result: UploadResult
     let onDeleted: () -> Void
+    @State private var activity: FileActivity?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         Form {
-            ResultSections(result: result) {
+            ResultSections(result: result, activity: $activity) {
                 dismiss()
                 onDeleted()
             }
         }
-        .navigationTitle(result.name)
+        .navigationTitle("File Details")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(activity != nil)
+        .modifier(FileActivityOverlay(activity: activity))
     }
 }
 
@@ -288,21 +291,10 @@ private struct FileLabel: View {
     let expiration: Date?
     let now: Date
 
-    private var symbol: String {
-        guard let type = UTType(filenameExtension: (name as NSString).pathExtension) else { return "doc" }
-        if type.conforms(to: .image) { return "photo" }
-        if type.conforms(to: .movie) { return "film" }
-        if type.conforms(to: .audio) { return "waveform" }
-        if type.conforms(to: .archive) { return "archivebox" }
-        if type.conforms(to: .pdf) { return "doc.richtext" }
-        if type.conforms(to: .text) { return "doc.text" }
-        return "doc"
-    }
-
     var body: some View {
         let expired = expiration.map { $0 <= now } ?? false
         HStack(spacing: 12) {
-            Image(systemName: symbol)
+            Image(systemName: FileIcon.symbol(for: name))
                 .font(.title2)
                 .foregroundStyle(expired ? Color.secondary : Color.accentColor)
                 .frame(width: 30)
@@ -334,7 +326,7 @@ private struct ShareRow: View {
     let retry: Bool
     let open: () -> Void
     let remove: () -> Void
-    @State private var copied = false
+    @State private var copyID: UUID?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -363,15 +355,18 @@ private struct ShareRow: View {
                 } else {
                     Button {
                         UIPasteboard.general.url = result.url
-                        copied = true
+                        copyID = UUID()
                     } label: {
-                        Image(systemName: copied ? "checkmark" : "doc.on.doc").frame(width: 44, height: 44)
+                        Image(systemName: copyID != nil ? "checkmark" : "doc.on.doc").frame(width: 44, height: 44)
                     }
-                    .accessibilityLabel(copied ? "Copied" : "Copy link for \(result.name)")
-                    .task(id: copied) {
-                        guard copied else { return }
-                        try? await Task.sleep(for: .seconds(2))
-                        copied = false
+                    .accessibilityLabel(copyID != nil ? "Copied" : "Copy link for \(result.name)")
+                    .sensoryFeedback(.success, trigger: copyID) { _, current in current != nil }
+                    .task(id: copyID) {
+                        guard copyID != nil else { return }
+                        do {
+                            try await Task.sleep(for: .seconds(2))
+                            copyID = nil
+                        } catch { return }
                     }
                     ShareLink(item: result.url) {
                         Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44)
@@ -402,6 +397,59 @@ private struct ShareRow: View {
         .dynamicTypeSize(.accessibility3)
 }
 
+#Preview("Upload confirmation") {
+    NavigationStack {
+        Form {
+            ResultSections(result: UploadResult(
+                id: UUID(), name: "Proposal.pdf", url: QuickshareConfig.origin,
+                deleteUrl: QuickshareConfig.origin, expiresAt: .now.addingTimeInterval(86400)
+            ), stagedSize: 2400000, activity: .constant(nil))
+        }
+        .navigationTitle("File ready")
+    }
+    .overlay(alignment: .top) { UploadSuccessBanner() }
+}
+
+#Preview("Upload verification") {
+    NavigationStack {
+        Form { Text("Proposal.pdf") }
+            .navigationTitle("Share file")
+    }
+    .modifier(FileActivityOverlay(activity: .verifying))
+}
+
+#Preview("Deleting file") {
+    NavigationStack {
+        Form { Text("Proposal.pdf") }
+    }
+    .modifier(FileActivityOverlay(activity: .deleting))
+}
+
 #Preview("Home") {
     ContentView()
+}
+
+#Preview("File details") {
+    NavigationStack {
+        SavedResultView(result: UploadResult(
+            id: UUID(), name: "Annual Report.pdf", url: QuickshareConfig.origin,
+            deleteUrl: QuickshareConfig.origin, expiresAt: .now.addingTimeInterval(259200),
+            serverSize: 2400000
+        ), onDeleted: {})
+    }
+}
+
+#Preview("Accessible upload result") {
+    NavigationStack {
+        Form {
+            ResultSections(result: UploadResult(
+                id: UUID(), name: "A very long project filename with several revisions.unknown",
+                url: QuickshareConfig.origin, deleteUrl: QuickshareConfig.origin,
+                expiresAt: .now.addingTimeInterval(3600)
+            ), stagedSize: 2400000, activity: .constant(nil))
+        }
+        .navigationTitle("File ready")
+    }
+    .preferredColorScheme(.dark)
+    .dynamicTypeSize(.accessibility3)
 }

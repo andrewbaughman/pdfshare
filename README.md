@@ -9,6 +9,13 @@ forwarding Worker gives files a separate hostname. R2 holds private files; D1
 holds metadata. There is no server to maintain, account system, frontend
 framework, ORM, or queue.
 
+## Privacy
+
+Quickshare uses Cloudflare Turnstile to protect file uploads from automated
+abuse. Verification can run in the background without a visible prompt.
+For details about how Cloudflare processes information during verification,
+see the [Cloudflare Turnstile Privacy Addendum](https://www.cloudflare.com/turnstile-privacy-policy/).
+
 ## Local development
 
 Use Node 24 (see `.nvmrc`) and npm:
@@ -71,6 +78,13 @@ Cloudflare. Public R2 access and Worker preview URLs are disabled. Storage budge
 are 1 GiB staging and 10 GiB production. An abuse email has not been supplied, so
 `ABUSE_EMAIL` is empty and the contact link stays hidden; configure a working
 contact address before broader promotion.
+
+Production uses a separate Invisible widget for the iOS app and share extension.
+Keep its public `TURNSTILE_IOS_SITE_KEY` and encrypted `TURNSTILE_IOS_SECRET_KEY`
+on the application Worker. The app loads `/api/ios/verification` and submits to
+`/api/ios/uploads`. The website and older app versions continue to use
+`/api/uploads` with the original widget. Both routes require the configured
+hostname and the `upload` action.
 
 Set `SUPPORT_URL` to your HTTPS Buy Me a Coffee profile URL and `FEEDBACK_EMAIL`
 to a public feedback mailbox in each environment's Wrangler vars. These values are

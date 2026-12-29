@@ -61,7 +61,25 @@ async function route(request: Request, env: Env): Promise<Response> {
         uploadsEnabled: env.UPLOADS_ENABLED === 'true', abuseEmail: env.ABUSE_EMAIL,
         supportUrl: env.SUPPORT_URL || '', feedbackEmail: env.FEEDBACK_EMAIL || '' });
     }
+    if (url.pathname === '/api/ios/verification' && request.method === 'GET') {
+      if (env.UPLOADS_ENABLED !== 'true') throw new HttpError(503, 'Uploads are temporarily paused.');
+      const key = env.TURNSTILE_IOS_SITE_KEY;
+      if (!key || !/^[A-Za-z0-9_-]+$/.test(key) || !env.TURNSTILE_IOS_SECRET_KEY) {
+        throw new HttpError(503, 'iOS verification is unavailable.');
+      }
+      // The app installs these callbacks before the hosted document loads.
+      return websiteHeaders(new Response(`<!doctype html><html lang="en"><head>
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Quickshare verification</title>
+        <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" defer></script>
+        </head><body><div class="cf-turnstile" data-sitekey="${key}" data-action="upload"
+        data-callback="uploadVerified" data-error-callback="verificationFailed"
+        data-expired-callback="verificationFailed"></div></body></html>`, {
+        headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+      }));
+    }
     if (url.pathname === '/api/uploads' && request.method === 'POST') return upload(request, env);
+    if (url.pathname === '/api/ios/uploads' && request.method === 'POST') return upload(request, env, 'ios');
     const deletion = /^\/api\/files\/([A-Za-z0-9_-]+)\/delete$/.exec(url.pathname);
     if (deletion && ID_PATTERN.test(deletion[1]) && request.method === 'POST') return deleteFile(request, env, deletion[1]);
     throw new HttpError(404, 'Not found.');

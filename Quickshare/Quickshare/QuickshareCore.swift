@@ -242,7 +242,7 @@ private struct ServerResult: Decodable {
         error = nil
         task = Task {
             do {
-                var request = URLRequest(url: QuickshareConfig.origin.appendingPathComponent("api/uploads"))
+                var request = URLRequest(url: QuickshareConfig.origin.appendingPathComponent("api/ios/uploads"))
                 request.httpMethod = "POST"
                 request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
                 request.setValue(QuickshareConfig.origin.absoluteString, forHTTPHeaderField: "Origin")
@@ -296,7 +296,10 @@ private final class UploadProgress: NSObject, URLSessionTaskDelegate, @unchecked
 
 struct UploadView: View {
     @State private var model: UploadModel
-    @State private var wasDeleted = false
+    @State private var activity: FileActivity?
+    @State private var showSuccess = false
+    @State private var retryAttempt: UUID?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var done: (() -> Void)?
 
     init(file: StagedFile, done: (() -> Void)? = nil) {
@@ -304,18 +307,20 @@ struct UploadView: View {
         self.done = done
     }
 
+    private var needsVerification: Bool {
+        model.result == nil && !model.isUploading && model.verifiedAt == nil
+    }
+
+    private var displayedActivity: FileActivity? {
+        if needsVerification && retryAttempt != model.verificationID { return .verifying }
+        return activity
+    }
+
     var body: some View {
         NavigationStack {
             Form {
-                if wasDeleted {
-                    Section { Text("File deleted.") }
-                } else if let result = model.result {
-                    Section {
-                        Label("Upload successful", systemImage: "checkmark.circle.fill")
-                            .font(.headline)
-                            .foregroundStyle(.green)
-                    }
-                    ResultSections(result: result) { wasDeleted = true }
+                if let result = model.result {
+                    ResultSections(result: result, stagedSize: model.file.size, activity: $activity, onDeleted: done)
                 } else {
                     Section("File") {
                         Text(model.file.name)
@@ -329,23 +334,8 @@ struct UploadView: View {
                             ProgressView(value: model.progress) { Text("Uploading…") }
                             Button("Cancel upload", role: .cancel) { model.cancel() }
                         } else {
-                            if let verifiedAt = model.verifiedAt {
-                                Label("Verified", systemImage: "checkmark.shield")
-                                    .foregroundStyle(.secondary)
-                                    .task(id: verifiedAt) {
-                                        let remaining = max(0, 240 + verifiedAt.timeIntervalSinceNow)
-                                        do { try await Task.sleep(for: .seconds(remaining)) }
-                                        catch { return }
-                                        if model.verifiedAt == verifiedAt { model.restartVerification() }
-                                    }
-                            } else {
-                                let attempt = model.verificationID
-                                VerificationWebView { token in
-                                    model.verified(token, for: attempt)
-                                }
-                                .id(attempt)
-                                .frame(height: 320)
-                                .listRowInsets(EdgeInsets())
+                            if retryAttempt == model.verificationID && model.verifiedAt == nil {
+                                Text("Verification couldn’t finish. Check your connection and try again.")
                                 Button("Retry verification") { model.restartVerification() }
                             }
                             Button("Upload File") { model.upload() }
@@ -357,68 +347,226 @@ struct UploadView: View {
                     Section { Text(error).foregroundStyle(.red) }
                 }
             }
+            .background {
+                if needsVerification {
+                    let attempt = model.verificationID
+                    VerificationWebView { token in
+                        guard model.verificationID == attempt else { return }
+                        if let token {
+                            model.verified(token, for: attempt)
+                        } else {
+                            retryAttempt = attempt
+                        }
+                    }
+                    .id(attempt)
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
+                    .task(id: attempt) {
+                        do {
+                            try await Task.sleep(for: .seconds(12))
+                            retryAttempt = attempt
+                        } catch { return }
+                    }
+                }
+            }
+            .task(id: model.verifiedAt) {
+                guard let verifiedAt = model.verifiedAt else { return }
+                let remaining = max(0, 240 + verifiedAt.timeIntervalSinceNow)
+                do { try await Task.sleep(for: .seconds(remaining)) }
+                catch { return }
+                if model.verifiedAt == verifiedAt { model.restartVerification() }
+            }
             .navigationTitle(model.result == nil ? "Share file" : "File ready")
             .toolbar { if let done { ToolbarItem(placement: .confirmationAction) { Button("Done", action: done) } } }
             .sensoryFeedback(.success, trigger: model.result?.id) { previous, current in
                 previous == nil && current != nil
             }
         }
+        .overlay(alignment: .top) {
+            if showSuccess && activity == nil {
+                UploadSuccessBanner()
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .onChange(of: model.result?.id) { _, id in
+            guard id != nil else { return }
+            withAnimation(reduceMotion ? .easeIn : .spring(duration: 0.45)) { showSuccess = true }
+        }
+        .task(id: showSuccess) {
+            guard showSuccess else { return }
+            do {
+                try await Task.sleep(for: .seconds(2))
+                withAnimation(.easeOut(duration: 0.3)) { showSuccess = false }
+            } catch { return }
+        }
+        .modifier(FileActivityOverlay(activity: displayedActivity))
+    }
+}
+
+struct UploadSuccessBanner: View {
+    var body: some View {
+        Label {
+            Text("Upload successful")
+                .foregroundStyle(.white)
+                .font(.subheadline.weight(.semibold))
+        } icon: {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .background(.black, in: Capsule())
+        .shadow(color: .black.opacity(0.2), radius: 8, y: 4)
+        .padding(.horizontal)
+        .padding(.top, 8)
+        .allowsHitTesting(false)
+    }
+}
+
+enum FileActivity {
+    case deleting, loadingPreview, verifying
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .deleting: "Deleting…"
+        case .loadingPreview: "Loading preview…"
+        case .verifying: "Verifying…"
+        }
+    }
+}
+
+struct FileActivityOverlay: ViewModifier {
+    let activity: FileActivity?
+
+    func body(content: Content) -> some View {
+        content
+            .disabled(activity != nil)
+            .accessibilityHidden(activity != nil)
+            .interactiveDismissDisabled(activity != nil)
+            .overlay {
+                if let activity {
+                    ZStack {
+                        Color.black.opacity(0.2).ignoresSafeArea()
+                        ProgressView(activity.title)
+                            .controlSize(.large)
+                            .padding(24)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+                    }
+                }
+            }
+    }
+}
+
+enum FileIcon {
+    static func symbol(for name: String) -> String {
+        guard let type = UTType(filenameExtension: (name as NSString).pathExtension) else { return "doc" }
+        if type.conforms(to: .image) { return "photo" }
+        if type.conforms(to: .movie) { return "film" }
+        if type.conforms(to: .audio) { return "waveform" }
+        if type.conforms(to: .archive) { return "archivebox" }
+        if type.conforms(to: .pdf) { return "doc.richtext" }
+        if type.conforms(to: .text) { return "doc.text" }
+        return "doc"
+    }
+}
+
+private struct FileHeader: View {
+    let result: UploadResult
+    let stagedSize: Int64?
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: FileIcon.symbol(for: result.name))
+                .font(.largeTitle)
+                .imageScale(.large)
+                .foregroundStyle(.tint)
+                .accessibilityHidden(true)
+                .padding(.vertical, 6)
+            Text(result.name)
+                .font(.title2.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+            if let size = result.serverSize ?? stagedSize {
+                Text(size, format: .byteCount(style: .file))
+                    .foregroundStyle(.secondary)
+            }
+            TimelineView(.periodic(from: .now, by: 60)) { context in
+                let relative = RelativeDateTimeFormatter().localizedString(for: result.expiresAt, relativeTo: context.date)
+                Text("Expires \(relative)")
+                    .font(.subheadline)
+                    .foregroundStyle(result.expiresAt.timeIntervalSince(context.date) < 86400 ? Color.orange : Color.secondary)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
     }
 }
 
 struct ResultSections: View {
     let result: UploadResult
+    var stagedSize: Int64? = nil
+    @Binding var activity: FileActivity?
     var onDeleted: (() -> Void)? = nil
+    @State private var managementExpanded = false
     @State private var showQR = false
     @State private var confirmDelete = false
-    @State private var isDeleting = false
-    @State private var isLoadingPreview = false
     @State private var previewURL: URL?
     @State private var error: String?
 
     var body: some View {
-        Section("File link") {
-            LinkCopyRow(url: result.url, label: "Copy file link", isPrivate: false)
-            ShareLink(item: result.url)
-            Button("Show QR code", systemImage: "qrcode") { showQR = true }
+        Section {
+            VStack(spacing: 20) {
+                FileHeader(result: result, stagedSize: stagedSize)
+                CopyLinkButton(url: result.url, isPrivate: false)
+                    .labelStyle(.titleAndIcon)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.regular)
+            }
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets())
+        }
+        Section {
+            ShareLink("Share Link", item: result.url)
+            Button("Show QR Code", systemImage: "qrcode") { showQR = true }
                 .sheet(isPresented: $showQR) {
                     QRCodeView(url: result.url)
                 }
             Button {
                 Task { await loadPreview() }
             } label: {
-                if isLoadingPreview {
-                    ProgressView("Loading preview…")
-                } else {
-                    Label("Preview file", systemImage: "doc.text.magnifyingglass")
-                }
+                Label("Preview File", systemImage: "doc.text.magnifyingglass")
             }
-            .disabled(isLoadingPreview)
             .quickLookPreview($previewURL)
             .onChange(of: previewURL) { oldURL, newURL in
                 if newURL == nil, let oldURL {
                     try? FileManager.default.removeItem(at: oldURL.deletingLastPathComponent())
                 }
             }
-            Text("Expires \(result.expiresAt.formatted(date: .abbreviated, time: .shortened))")
         }
-        Section("Deletion link") {
-            LinkCopyRow(url: result.deleteUrl, label: "Copy deletion link", isPrivate: true)
-            ShareLink("Share deletion link", item: result.deleteUrl)
+        Section("Management") {
+            DisclosureGroup(isExpanded: $managementExpanded) {
+                EmptyView()
+            } label: {
+                Label("Deletion Link", systemImage: "key")
+            }
+            if managementExpanded {
+                Text("Anyone with this link can permanently delete your file. Keep it private.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                CopyLinkButton(url: result.deleteUrl, isPrivate: true)
+                ShareLink("Share Deletion Link", item: result.deleteUrl)
+            }
+        }
+        Section {
             Button(role: .destructive) {
                 confirmDelete = true
             } label: {
-                if isDeleting {
-                    ProgressView("Deleting…")
-                } else {
-                    Text("Delete file")
-                }
+                Text("Delete File")
+                    .frame(maxWidth: .infinity)
             }
-                .disabled(isDeleting)
                 .confirmationDialog("Delete this file?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                    Button("Delete file", role: .destructive) { Task { await deleteFile() } }
+                    Button("Delete File", role: .destructive) { Task { await deleteFile() } }
                 } message: {
-                    Text("This removes the file from storage and history. The link will stop working.")
+                    Text("This removes \(result.name) from storage and history. The link will stop working.")
                 }
                 .alert("Unable to complete action", isPresented: Binding(
                     get: { error != nil }, set: { if !$0 { error = nil } }
@@ -429,8 +577,9 @@ struct ResultSections: View {
     }
 
     private func loadPreview() async {
-        isLoadingPreview = true
-        defer { isLoadingPreview = false }
+        guard activity == nil else { return }
+        activity = .loadingPreview
+        defer { activity = nil }
         do {
             let (temporaryURL, response) = try await URLSession.shared.download(from: result.url)
             guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {
@@ -448,9 +597,9 @@ struct ResultSections: View {
     }
 
     private func deleteFile() async {
-        guard !isDeleting else { return }
-        isDeleting = true
-        defer { isDeleting = false }
+        guard activity == nil else { return }
+        activity = .deleting
+        defer { activity = nil }
         do {
             try await FileDeletion.delete(result)
             onDeleted?()
@@ -460,29 +609,39 @@ struct ResultSections: View {
     }
 }
 
-private struct LinkCopyRow: View {
+private struct CopyLinkButton: View {
     let url: URL
-    let label: LocalizedStringKey
     let isPrivate: Bool
+    @State private var copyID: UUID?
 
     var body: some View {
-        HStack(alignment: .center) {
-            Text(url.absoluteString).textSelection(.enabled)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button {
-                if isPrivate {
-                    UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: url.absoluteString]],
-                        options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(300)])
-                } else {
-                    UIPasteboard.general.url = url
-                }
-            } label: {
-                Image(systemName: "doc.on.doc")
+        Button {
+            if isPrivate {
+                UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: url.absoluteString]],
+                    options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(300)])
+            } else {
+                UIPasteboard.general.url = url
             }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(label)
+            copyID = UUID()
+        } label: {
+            Group {
+                if copyID != nil {
+                    Label("Copied", systemImage: "checkmark")
+                } else if isPrivate {
+                    Label("Copy Deletion Link", systemImage: "doc.on.doc")
+                } else {
+                    Label("Copy Link", systemImage: "doc.on.doc")
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: isPrivate ? nil : 44, alignment: isPrivate ? .leading : .center)
+        }
+        .sensoryFeedback(.success, trigger: copyID) { _, current in current != nil }
+        .task(id: copyID) {
+            guard copyID != nil else { return }
+            do {
+                try await Task.sleep(for: .seconds(2))
+                copyID = nil
+            } catch { return }
         }
     }
 }
@@ -512,16 +671,24 @@ private struct QRCodeView: View {
 }
 
 struct VerificationWebView: UIViewRepresentable {
-    let complete: (String) -> Void
+    let complete: (String?) -> Void
     func makeCoordinator() -> Coordinator { Coordinator(complete: complete) }
     func makeUIView(context: Context) -> WKWebView {
         let controller = WKUserContentController()
         controller.add(context.coordinator, name: "quickshareVerification")
+        let callbacks = """
+        window.uploadVerified = token => window.webkit.messageHandlers.quickshareVerification.postMessage(token);
+        window.verificationFailed = () => window.webkit.messageHandlers.quickshareVerification.postMessage(null);
+        """
+        controller.addUserScript(WKUserScript(source: callbacks, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let configuration = WKWebViewConfiguration()
         configuration.userContentController = controller
         let view = WKWebView(frame: .zero, configuration: configuration)
+        view.isOpaque = false
+        view.backgroundColor = .clear
+        view.scrollView.backgroundColor = .clear
         view.navigationDelegate = context.coordinator
-        view.load(URLRequest(url: QuickshareConfig.origin.appendingPathComponent("native-verification.html")))
+        view.load(URLRequest(url: QuickshareConfig.origin.appendingPathComponent("api/ios/verification")))
         return view
     }
     func updateUIView(_ view: WKWebView, context: Context) {}
@@ -529,14 +696,18 @@ struct VerificationWebView: UIViewRepresentable {
         view.configuration.userContentController.removeScriptMessageHandler(forName: "quickshareVerification")
     }
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
-        let complete: (String) -> Void
-        init(complete: @escaping (String) -> Void) { self.complete = complete }
+        let complete: (String?) -> Void
+        init(complete: @escaping (String?) -> Void) { self.complete = complete }
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard message.frameInfo.isMainFrame,
                   message.frameInfo.securityOrigin.protocol == "https",
-                  message.frameInfo.securityOrigin.host == QuickshareConfig.origin.host,
-                  let token = message.body as? String, !token.isEmpty, token.count <= 2048 else { return }
+                  message.frameInfo.securityOrigin.host == QuickshareConfig.origin.host else { return }
+            if message.body is NSNull { complete(nil); return }
+            guard let token = message.body as? String, !token.isEmpty, token.count <= 2048 else { return }
             complete(token)
+        }
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            complete(nil)
         }
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
