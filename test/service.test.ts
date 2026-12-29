@@ -56,6 +56,14 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.restoreAllMocks(); });
 
+it.each(['/privacy', '/support'])('serves %s on the app host', async path => {
+  const response = await call(path);
+  expect(response.status).toBe(200);
+  expect(response.headers.get('Content-Type')).toContain('text/html');
+  expect(await response.text()).toContain('quickshare@mail.atbaughman.com');
+  expect((await call('https://pdf.test' + path, {}, { PDF_ORIGIN: 'https://pdf.test' })).status).toBe(404);
+});
+
 describe('native verification assets', () => {
   it('keeps invisible iOS verification separate from the website', async () => {
     const origin = 'https://share.test';
